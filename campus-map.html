@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suvarnabhumi Campus tram map</title>
+  <link rel="stylesheet" href="./src/campus-map/campus-map.css">
+  <style>
+    :root {
+      font-family: system-ui, sans-serif;
+      color: var(--foreground, #212d28);
+    }
+
+    body { margin: 0; }
+
+    .preview {
+      max-width: 960px;
+      margin: auto;
+      padding: 20px 0 12px;
+    }
+
+    .preview .map-frame {
+      height: clamp(530px, 144vw, 740px);
+      border: 1px solid #d5dfd6;
+      border-radius: 14px;
+    }
+
+    .preview-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding: 0 4px;
+      margin-bottom: 12px;
+    }
+
+    .preview-header h1 {
+      margin: 0 0 3px;
+      font-size: clamp(18px, 3.6vw, 25px);
+      font-weight: 650;
+      letter-spacing: -.025em;
+    }
+
+    .campus-name, .sample-status {
+      margin: 0;
+      color: var(--muted-foreground, #53635b);
+      font-size: 12px;
+    }
+
+    .sample-status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .sample-status::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #488b73;
+    }
+
+    @media (max-width: 520px) {
+      .preview { padding-top: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="preview">
+    <header class="preview-header">
+      <div>
+        <h1>Campus tram map</h1>
+        <p class="campus-name">Assumption University, Suvarnabhumi Campus</p>
+      </div>
+      <p class="sample-status">Sample positions</p>
+    </header>
+
+    <section class="map-frame" aria-label="Campus map preview">
+      <!-- campus-map-artwork -->
+    </section>
+  </main>
+
+  <script type="module" src="./src/campus-map/preview.js"></script>
+</body>
+</html>

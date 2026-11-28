@@ -2,10 +2,18 @@ import { Vector3 } from 'three';
 import gsap from 'gsap';
 
 class CameraController {
-  constructor(camera, controls, scene) {
+  // options.uiParent scopes the floating controls to a pane element instead
+  // of document.body (absolute instead of fixed positioning; the pane owns
+  // its containing position). options.tramProvider supplies the SchoolMap
+  // instance for follow targets without relying on the window global.
+  constructor(camera, controls, scene, options = {}) {
     this.camera = camera;
     this.controls = controls;
     this.scene = scene;
+
+    this.uiParent = options.uiParent || document.body;
+    this.tramProvider = typeof options.tramProvider === 'function' ? options.tramProvider : null;
+    this.uiSuspended = false;
     
     // Camera modes: 'bird-eye', 'tram-follow'
     this.currentMode = 'tram-follow';
@@ -49,10 +57,12 @@ class CameraController {
   
   createUI() {
     // Create UI container positioned at bottom right - vertical layout for SwiftUI-like design
-    // Positioned above mobile tab bar area
+    // Positioned above mobile tab bar area. Pane-attached containers position
+    // absolutely inside the owning pane instead of fixed against the page.
+    const attachesToBody = this.uiParent === document.body;
     this.uiContainer = document.createElement('div');
     this.uiContainer.style.cssText = `
-      position: fixed;
+      position: ${attachesToBody ? 'fixed' : 'absolute'};
       bottom: 100px;
       right: 20px;
       display: flex;
@@ -62,9 +72,10 @@ class CameraController {
       padding-bottom: env(safe-area-inset-bottom, 0px);
       pointer-events: auto;
     `;
-    
+
     // Add mobile-specific optimizations via media query
     const style = document.createElement('style');
+    this.styleElement = style;
     style.textContent = `
       @media (max-width: 768px), (hover: none) {
         .camera-control-button {
@@ -213,28 +224,38 @@ class CameraController {
     this.birdEyeButton.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (this.uiSuspended) return;
       this.setBirdEyeView();
     });
-    
+
     this.tramFollowButton.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (this.uiSuspended) return;
       this.setTramFollow();
     });
-    
+
     // Add class to container for media queries
     this.uiContainer.className = 'camera-controls-container';
-    
+
     // Add buttons to container
     this.uiContainer.appendChild(this.birdEyeButton);
     this.uiContainer.appendChild(this.tramFollowButton);
-    
+
     // Add to DOM
-    document.body.appendChild(this.uiContainer);
-    
+    this.uiParent.appendChild(this.uiContainer);
+
     // Update button states
     this.updateButtonStates();
     this.updateButtonTitle();
+  }
+
+  // Suspend the floating camera controls while the 3D view renders as a
+  // preview tile. Follow updates continue so the preview stays live.
+  setSuspended(suspended) {
+    this.uiSuspended = !!suspended;
+    if (!this.uiContainer) return;
+    this.uiContainer.style.display = this.uiSuspended ? 'none' : 'flex';
   }
   
   // Update bird's eye view target with calculated map center
@@ -290,13 +311,14 @@ class CameraController {
     // Clear previous trams
     this.tramObjects = [];
 
-    // Get both trams from SchoolMap instance
-    if (window.schoolMapInstance) {
-      if (window.schoolMapInstance.tram) {
-        this.tramObjects.push(window.schoolMapInstance.tram);
+    // Get both trams from the SchoolMap instance
+    const instance = this.tramProvider ? this.tramProvider() : window.schoolMapInstance;
+    if (instance) {
+      if (instance.tram) {
+        this.tramObjects.push(instance.tram);
       }
-      if (window.schoolMapInstance.tram2) {
-        this.tramObjects.push(window.schoolMapInstance.tram2);
+      if (instance.tram2) {
+        this.tramObjects.push(instance.tram2);
       }
     }
 
@@ -505,7 +527,12 @@ class CameraController {
     if (this.uiContainer && this.uiContainer.parentNode) {
       this.uiContainer.parentNode.removeChild(this.uiContainer);
     }
-    
+
+    if (this.styleElement && this.styleElement.parentNode) {
+      this.styleElement.parentNode.removeChild(this.styleElement);
+      this.styleElement = null;
+    }
+
     // Kill any running animations
     gsap.killTweensOf(this.camera.position);
     gsap.killTweensOf(this.controls.target);

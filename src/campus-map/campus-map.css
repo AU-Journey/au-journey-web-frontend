@@ -1,0 +1,185 @@
+/* Campus 2D map component styles, extracted from the approved preview page. */
+
+.map-frame {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #edf1eb;
+  color: #22332c;
+}
+
+.map-frame button { font: inherit; }
+
+.map-art {
+  display: block;
+  height: 100%;
+  width: 100%;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.map-art:active { cursor: grabbing; }
+
+.campus { fill: #f5f4ed; }
+.green { fill: #dbe8d9; }
+.parking { fill: #e4e8e3; }
+.pitch { fill: #c7dbc4; }
+.water { color: #b6d9e0; fill: currentColor; }
+.canal { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.canal-west, .canal-east { stroke: url(#canal-edge); }
+.canal-west { stroke-width: 23; }
+.canal-east { stroke-width: 30; }
+.parking-canal { stroke-width: 9; }
+
+.roads {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.road-edge, .service-edge { stroke: #c8d2c9; }
+.road-edge { stroke-width: 13; }
+.service-edge { stroke-width: 9; }
+.road-fill, .service-fill { stroke: #fffefa; }
+.road-fill { stroke-width: 9; }
+.service-fill { stroke-width: 5; }
+.parking-lanes { stroke: #fafbf6; stroke-width: 3; }
+.courtyards { fill: #e6e8d9; }
+
+.buildings {
+  fill: #d9cfc2;
+  stroke: #b8aa99;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.buildings .landmark {
+  fill: #d0bdab;
+  stroke: #aa9480;
+}
+
+.buildings [role=button] { cursor: pointer; }
+
+.buildings [role=button]:is(:hover, :focus-visible, .selected) {
+  fill: #bdcdbd;
+  stroke: #496754;
+  stroke-width: 3;
+  outline: none;
+}
+
+.building-codes {
+  fill: #3d3931;
+  stroke: #fffaf0;
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+  font: 700 21px system-ui, sans-serif;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+.building-codes .major { font-size: 25px; }
+.building-codes .compact { font-size: 17px; }
+
+.tram-markers { pointer-events: none; }
+
+.tram-markers circle {
+  stroke: #fff;
+  stroke-width: 4;
+}
+
+.tram-one { fill: #a3324c; }
+.tram-two { fill: #186959; }
+
+.tram-markers text {
+  fill: #fff;
+  font-weight: 700;
+  font-size: 21px;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.map-tools {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.map-tools button {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid #cdd8ce;
+  border-radius: 9px;
+  background: #fffefa;
+  color: inherit;
+  cursor: pointer;
+}
+
+.map-tools button {
+  width: 42px;
+  height: 42px;
+}
+
+.map-tools button:hover, .map-frame .place:hover { background: #f2f6ef; }
+.map-tools button:disabled { color: #647168; cursor: default; }
+
+.map-frame button:focus-visible, .map-frame a:focus-visible {
+  outline: 2px solid #205c49;
+  outline-offset: 2px;
+}
+
+.map-art:focus-visible {
+  outline: 2px solid #205c49;
+  outline-offset: -3px;
+}
+
+.north-needle { transform-origin: center; transform: rotate(73deg); }
+
+/* Anchored building label. Positioning happens through a transform set from
+   the projected footprint bounds, so no transition is used and reduced motion
+   sees the same states. */
+.map-frame .place {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+  padding: 8px 12px;
+  color: inherit;
+  font: 650 13px/1.4 system-ui, sans-serif;
+  border: 1px solid #cdd8ce;
+  border-radius: 10px;
+  background: #fffefa;
+  cursor: pointer;
+  will-change: transform;
+}
+
+.map-frame .place[hidden] { display: none; }
+
+/* Noninteractive tile mode: label and input controls hidden, selection state
+   and markers retained. */
+.map-frame.preview-mode .map-tools,
+.map-frame.preview-mode .place { display: none; }
+
+.map-frame.preview-mode .map-art {
+  cursor: default;
+  touch-action: auto;
+}
+
+.map-frame.preview-mode .buildings [role=button] { pointer-events: none; }
+
+@media (max-width: 520px) {
+  .map-tools { right: 8px; bottom: 8px; }
+}
+
+@media (forced-colors: active) {
+  .map-art { forced-color-adjust: none; background: #edf1eb; }
+  .buildings [role=button]:focus-visible { stroke: #213c32; }
+}

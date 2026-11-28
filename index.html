@@ -7,14 +7,156 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <title>School Map Viewer</title>
+    <title>Campus Tram Tracker</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏫</text></svg>">
+    <link rel="stylesheet" href="./src/campus-map/campus-map.css">
     <style>
+      /* 2D-first shell. Inline so the first paint of the inlined campus
+         drawing lands with correct pane geometry before any module loads. */
       body { margin: 0; overflow: hidden; }
-      canvas { display: block; }
+
+      .tram-stage {
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        background: #edf1eb;
+        --tram-tile-size: clamp(144px, 38vw, 300px);
+        --tram-tile-height: calc(var(--tram-tile-size) * 0.6);
+        --tram-tile-top: max(12px, env(safe-area-inset-top, 0px));
+        --tram-tile-right: max(12px, env(safe-area-inset-right, 0px));
+        /* Keep in sync with swapMotionMs in src/viewCoordinator.js */
+        --tram-swap-motion: 300ms;
+      }
+
+      .tram-stage .view-pane {
+        position: absolute;
+        transform-origin: 0 0;
+      }
+
+      .tram-stage .view-pane.role-main { inset: 0; }
+
+      .tram-stage .view-pane.role-tile {
+        top: var(--tram-tile-top);
+        right: var(--tram-tile-right);
+        width: var(--tram-tile-size);
+        height: var(--tram-tile-height);
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow: 0 6px 24px rgb(20 40 30 / 25%);
+      }
+
+      /* Warm-up keeps the 3D pane measurable for its render budget while
+         concealing the unfinished canvas from the page. */
+      .tram-stage .view-pane.warming { visibility: hidden; }
+
+      .tram-stage .view-pane.role-tile { z-index: 2; }
+      .tram-stage .view-pane.role-main { z-index: 1; }
+      .tram-stage .view-pane.moving {
+        transition: transform var(--tram-swap-motion) cubic-bezier(0.2, 0.7, 0.2, 1);
+        will-change: transform;
+        pointer-events: none;
+      }
+      .tram-stage .view-pane.moving.rising { z-index: 3; }
+
+      .tram-stage .view-3d > canvas { display: block; }
+
+      /* One accessible control covering the inactive tile. Activating it,
+         by pointer or keyboard, swaps the two pane slots. */
+      .tram-stage .view-swap {
+        position: absolute;
+        top: var(--tram-tile-top);
+        right: var(--tram-tile-right);
+        width: var(--tram-tile-size);
+        height: var(--tram-tile-height);
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
+        z-index: 30;
+      }
+
+      .tram-stage .view-swap[hidden] { display: none; }
+      .tram-stage .view-swap:focus { outline: none; }
+
+      .tram-stage .view-swap-chip {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgb(255 250 240 / 0.94);
+        color: #22332c;
+        font: 600 12px/1.3 system-ui, sans-serif;
+        box-shadow: 0 1px 4px rgb(20 40 30 / 0.3);
+      }
+
+      .tram-stage .view-swap:hover .view-swap-chip { background: #fffefa; }
+      .tram-stage .view-swap:focus-visible .view-swap-chip {
+        outline: 2px solid #205c49;
+        outline-offset: 2px;
+      }
+
+      .tram-stage .tram-notices {
+        position: absolute;
+        top: max(10px, env(safe-area-inset-top, 0px));
+        left: max(12px, env(safe-area-inset-left, 0px));
+        z-index: 40;
+        max-width: min(52vw, 360px);
+        display: grid;
+        justify-items: start;
+        gap: 6px;
+        pointer-events: none;
+      }
+
+      .tram-stage .tram-notice {
+        margin: 0;
+        padding: 3px 9px;
+        border-radius: 8px;
+        background: rgb(255 250 240 / 0.88);
+        color: #33503f;
+        font: 500 12px/1.4 system-ui, sans-serif;
+      }
+
+      .tram-stage .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .tram-stage .view-pane.moving { transition: none; }
+      }
+
+      @media (max-width: 600px) and (orientation: portrait) {
+        .tram-stage {
+          --tram-tile-size: clamp(120px, 34vw, 170px);
+          --tram-tile-height: calc(var(--tram-tile-size) * 1.12);
+        }
+      }
     </style>
   </head>
   <body>
+    <div class="tram-stage">
+      <section class="view-pane view-2d map-frame role-main" data-pane="map2d" aria-label="Campus map">
+        <!-- campus-map-artwork -->
+      </section>
+      <section class="view-pane view-3d role-tile warming" data-pane="map3d" aria-label="3D campus view" inert></section>
+      <button type="button" class="view-swap" data-swap hidden>
+        <span class="view-swap-chip" data-swap-chip>Show 3D view</span>
+      </button>
+      <div class="tram-notices">
+        <p class="tram-notice" data-view-status>3D view loading…</p>
+        <p class="tram-notice" data-feed-status hidden></p>
+      </div>
+      <p class="visually-hidden" role="status" data-announcer></p>
+    </div>
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>

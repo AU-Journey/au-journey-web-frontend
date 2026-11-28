@@ -4,9 +4,25 @@ class LoadingUI {
    * @param {Object} options
    * @param {boolean} [options.showNetwork=true]  Show network type hint (if supported)
    * @param {boolean} [options.useBackdrop=true]  Blurred backdrop overlay
+   * @param {boolean} [options.suppress=false]  Create no DOM and no-op every
+   *   method. Embedded panes use this to keep the body free of the
+   *   standalone loading overlay while the coordinator shows its own status.
    */
   constructor(options = {}) {
-    const { showNetwork = true, useBackdrop = true } = options;
+    const { showNetwork = true, useBackdrop = true, suppress = false } = options;
+
+    // ---- State (kept valid in suppressed mode for guarded callers)
+    this.suppressed = !!suppress;
+    this.progress = 0;
+    this.visible = false;
+    this.el = null;
+    this.bar = null;
+    this.percentEl = null;
+    this.textEl = null;
+    this.subtextEl = null;
+    this.netEl = null;
+
+    if (this.suppressed) return;
 
     // ---- Root overlay
     this.el = document.createElement('div');
@@ -104,6 +120,7 @@ class LoadingUI {
       }
     `;
     document.head.appendChild(style);
+    this.styleElement = style;
 
     // ---- Refs
     this.bar = card.querySelector('.loading-ui-bar');
@@ -111,10 +128,6 @@ class LoadingUI {
     this.textEl = card.querySelector('.loading-ui-text');
     this.subtextEl = card.querySelector('#loading-ui-subtext');
     this.netEl = card.querySelector('#loading-ui-net');
-
-    // State
-    this.progress = 0;
-    this.visible = false;
 
     // Optional network hint
     if (showNetwork && navigator.connection) {
@@ -127,10 +140,12 @@ class LoadingUI {
   // ---- Public API
 
   show() {
+    if (this.suppressed || !this.el) return;
+    clearTimeout(this.hideTimer);
     if (!document.body.contains(this.el)) {
       document.body.appendChild(this.el);
       // Allow initial layout before opacity transition
-      requestAnimationFrame(() => { this.el.style.opacity = '1'; });
+      this.showFrame = requestAnimationFrame(() => { this.el.style.opacity = '1'; });
     } else {
       this.el.style.opacity = '1';
     }
@@ -139,11 +154,14 @@ class LoadingUI {
   }
 
   hide() {
+    if (this.suppressed || !this.el) return;
+    cancelAnimationFrame(this.showFrame);
+    clearTimeout(this.hideTimer);
     this.el.style.opacity = '0';
     this.el.style.pointerEvents = 'none';
     this.visible = false;
     // Defer removal slightly to allow final paint
-    setTimeout(() => {
+    this.hideTimer = setTimeout(() => {
       if (document.body.contains(this.el)) document.body.removeChild(this.el);
     }, 350);
   }
@@ -182,6 +200,7 @@ class LoadingUI {
    * @param {string} [opts.label] Optional label to prefix
    */
   connectLoadingManager(loadingManager, opts = {}) {
+    if (this.suppressed || !this.el) return;
     if (!loadingManager) return;
     const label = opts.label ? `${opts.label} ` : '';
 
@@ -203,11 +222,13 @@ class LoadingUI {
     };
 
     loadingManager.onLoad = () => {
+      if (!this.el) return;
       this.setProgress(100);
       this.setMessage('Ready');
       this.setSubMessage('');
       // Let it sit briefly; main scene may still be settling
-      setTimeout(() => this.hide(), 250);
+      clearTimeout(this.completeTimer);
+      this.completeTimer = setTimeout(() => this.hide(), 250);
     };
 
     loadingManager.onError = (url) => {
@@ -215,6 +236,15 @@ class LoadingUI {
       this.setSubMessage(url || 'unknown asset');
       // keep visible; caller decides when to hide
     };
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.showFrame);
+    clearTimeout(this.hideTimer);
+    clearTimeout(this.completeTimer);
+    this.el?.remove();
+    this.styleElement?.remove();
+    this.el = null;
   }
 }
 
