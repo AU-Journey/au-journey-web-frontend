@@ -1,5 +1,6 @@
 // vite.config.ts
 import { defineConfig, splitVendorChunkPlugin } from 'vite';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'path';
 import viteCompression from 'vite-plugin-compression';
 
@@ -11,6 +12,16 @@ export default defineConfig(({ mode }) => {
   return {
     base,
     plugins: [
+      {
+        name: 'inline-campus-map',
+        transformIndexHtml: {
+          order: 'pre',
+          handler(html) {
+            return html.replace('<!-- campus-map-artwork -->', () =>
+              readFileSync(resolve(__dirname, 'src/campus-map/campus-map.svg'), 'utf8'));
+          },
+        },
+      },
       splitVendorChunkPlugin(),
       viteCompression({
         verbose: false,
@@ -46,7 +57,10 @@ export default defineConfig(({ mode }) => {
       },
       chunkSizeWarningLimit: 1200,
       rollupOptions: {
-        input: { main: resolve(__dirname, 'index.html') },
+        input: {
+          main: resolve(__dirname, 'index.html'),
+          campusMap: resolve(__dirname, 'campus-map.html'),
+        },
         output: {
           manualChunks(id) {
             if (id.includes('node_modules/three/examples')) return 'three-examples';
