@@ -16,10 +16,12 @@ class TramMovement {
     this.tramSpeed = 10; // Slower speed for realistic tram movement
     this.rotationSpeed = 1; // Slower rotation for smoother turning
     
-    // GPS service - WebSocket only with tram-specific configuration
+    // GPS service - per-tram facade over the shared page-owned GPS session
+    this.tramFeed = gpsConfig.tramFeed || null;
     this.webSocketGPS = new WebSocketGPSService({
       ...gpsConfig,
-      tramId: this.tramId
+      tramId: this.tramId,
+      session: this.tramFeed || undefined
     });
     
     // GPS tracking
@@ -474,7 +476,7 @@ class TramMovement {
     if (this.webSocketGPS) {
       this.webSocketGPS.disconnect();
     }
-    this.webSocketGPS = new WebSocketGPSService(config);
+    this.webSocketGPS = new WebSocketGPSService({ ...config, session: this.tramFeed || undefined });
     if (this.isRealTimeMode) {
       this.startRealTimeTracking();
     }

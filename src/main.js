@@ -1,15 +1,23 @@
 import './style.css';
+import { getTramFeed } from './services/TramFeedService.js';
 import SchoolMap from './components/SchoolMap';
+
+// Page-owned GPS feed: one Socket.IO session shared by every tram view,
+// connected before the 3D scene and tram models start loading.
+const tramFeed = getTramFeed();
 
 const container = document.createElement('div');
 container.style.width = '100vw';
 container.style.height = '100vh';
 document.body.appendChild(container);
 
-const schoolMap = new SchoolMap(container);
+const schoolMap = new SchoolMap(container, { tramFeed });
 
 // Make schoolMap globally accessible for CameraController
 window.schoolMapInstance = schoolMap;
+
+// Expose the shared GPS session for debugging and developer entry points
+window.tramFeed = tramFeed;
 
 // Add global test functions
 window.startTramTracking = () => {

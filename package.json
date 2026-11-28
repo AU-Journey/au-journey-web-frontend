@@ -11,7 +11,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "build:report": "ANALYZE=true vite build",
-    "test:websocket": "node test-websocket-client.js"
+    "test:websocket": "node test-websocket-client.js",
+    "test:tram-feed": "node test-tram-feed.js"
   },
   "devDependencies": {
     "terser": "^5.43.1",

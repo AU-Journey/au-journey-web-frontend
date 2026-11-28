@@ -1,243 +1,88 @@
 // WebSocket-based GPS Service
-// Replaces HTTP polling with real-time WebSocket connection
+// Per-tram compatibility facade over the shared page-owned TramFeedService
+// session. The Socket.IO connection, both-tram snapshot requests, per-tram
+// caching, and replay live in the shared session; this class keeps the API
+// the existing 3D movement uses. Synthetic simulation data stays available
+// for legacy fallbacks and never enters the shared live state.
 
-import { io } from 'socket.io-client';
+import { getTramFeed } from './TramFeedService.js';
 
 class WebSocketGPSService {
   constructor(config = {}) {
-    // WebSocket configuration
     this.config = {
-      serverUrl: config.serverUrl || this.getDefaultServerUrl(),
-      reconnection: true,
-      reconnectionAttempts: 5,
-      reconnectionDelay: 1000,
-      timeout: 5000,
       tramId: config.tramId || 'tram_1', // Default to tram_1
       ...config
     };
-    
-    this.socket = null;
+
+    // Shared page-owned session, injectable for focused tests.
+    this.session = config.session || getTramFeed({ serverUrl: config.serverUrl });
+
+    this.socket = null; // Kept null; transport lives on the shared session
     this.isConnected = false;
     this.connectionAttempts = 0;
     this.maxConnectionAttempts = 5;
-    
-    // GPS data cache
+
+    // Mirrors the latest live sample for this tram once one arrives.
     this.currentGPS = null;
     this.previousGPS = null;
-    
+    this.lastStatus = null;
+    this.lastLiveSample = null;
+
     // Event callbacks
     this.onGPSUpdateCallbacks = [];
     this.onConnectionChangeCallbacks = [];
     this.onErrorCallbacks = [];
-    
-    // Fallback simulation data
+
+    // Fallback simulation data (legacy compatibility only)
     this.initializeSimulationData();
-    
-    console.log('🔌 WebSocket GPS Service: Initializing...');
-    console.log('🌐 Server URL:', this.config.serverUrl);
-    console.log('🚋 Tram ID:', this.config.tramId);
-    
-    // Initialize connection
-    this.connect();
+
+    this.attachSession();
   }
-  
-  getDefaultServerUrl() {
-    if (typeof window === 'undefined') return 'http://localhost:8080';
 
-    const backendUrl = import.meta.env.VITE_BACKEND_URL;
-    if (backendUrl) return backendUrl;
+  attachSession() {
+    // Per-tram subscription through the shared session. Late subscribers
+    // immediately receive the latest valid sample, so a tram model that
+    // finishes loading after the feed started still positions itself.
+    this.unsubscribeTram = this.session.subscribeTram(this.config.tramId, (sample) => {
+      this.handleLiveSample(sample);
+    });
 
-    const hostname = window.location.hostname;
-    if (import.meta.env.DEV && (hostname === 'localhost' || hostname === '127.0.0.1')) {
-      return `${window.location.protocol}//${hostname}:8080`;
-    }
+    this.unsubscribeConnection = this.session.onConnectionChange((connected) => {
+      this.isConnected = connected;
+      this.notifyConnectionChange(connected);
+    });
 
-    return window.location.origin;
+    this.unsubscribeError = this.session.onError((error) => {
+      this.notifyError(error);
+    });
+
+    this.isConnected = this.session.isConnectionHealthy();
   }
-  
-  connect() {
-    if (this.socket) {
-      this.socket.disconnect();
-    }
-    
-    console.log('🔌 Attempting WebSocket connection to:', this.config.serverUrl);
-    
-    this.socket = io(this.config.serverUrl, {
-      path: `${import.meta.env.BASE_URL}socket.io/`,
-      transports: ['websocket', 'polling'],
-      upgrade: true,
-      rememberUpgrade: true,
-      autoConnect: true,
-      reconnection: this.config.reconnection,
-      reconnectionAttempts: this.config.reconnectionAttempts,
-      reconnectionDelay: this.config.reconnectionDelay,
-      timeout: this.config.timeout
-    });
-    
-    this.setupEventHandlers();
-  }
-  
-  setupEventHandlers() {
-    // Connection events
-    this.socket.on('connect', () => {
-      console.log('✅ WebSocket connected:', this.socket.id);
-      this.isConnected = true;
-      this.connectionAttempts = 0;
-      this.notifyConnectionChange(true);
-      
-      // Request initial tram data
-      this.requestTramData();
-    });
-    
-    this.socket.on('disconnect', (reason) => {
-      console.log('🔌 WebSocket disconnected:', reason);
-      this.isConnected = false;
-      this.notifyConnectionChange(false);
-      
-      if (reason === 'io server disconnect') {
-        // Server initiated disconnect - try to reconnect
-        setTimeout(() => this.connect(), 1000);
-      }
-    });
-    
-    this.socket.on('connect_error', (error) => {
-      console.warn('❌ WebSocket connection error:', error.message);
-      this.connectionAttempts++;
-      
-      if (this.connectionAttempts >= this.maxConnectionAttempts) {
-        console.warn('⚠️ Max connection attempts reached, falling back to simulation');
-        this.notifyError('Connection failed, using simulation data');
-      }
-    });
-    
-    // Tram data events
-    this.socket.on('welcome', (data) => {
-      console.log('👋 Server welcome:', data.message);
-    });
 
-    // Handle legacy GPS data events for backward compatibility
-    this.socket.on('gps-data', (data) => {
-      console.log('📍 Legacy GPS data received via request:', data);
-      this.processGPSData(data, 'websocket-request-legacy');
-    });
-
-    this.socket.on('gps-data-update', (data) => {
-      console.log('📡 Legacy GPS data broadcast received:', data);
-      this.processGPSData(data, 'websocket-broadcast-legacy');
-    });
-
-    // Handle new tram-specific data events
-    this.socket.on('tram-data', (response) => {
-      console.log(`📍 Tram data received for ${response.tramId}:`, response.data);
-      console.log(`🔍 Checking if ${response.tramId} matches our tramId: ${this.config.tramId}`);
-      if (response.tramId === this.config.tramId) {
-        console.log(`✅ Match! Processing ${response.tramId} data`);
-        this.processGPSData(response.data, 'websocket-tram-request');
-      } else {
-        console.log(`❌ No match. Ignoring ${response.tramId} data (we're listening for ${this.config.tramId})`);
-      }
-    });
-
-    this.socket.on('tram-data-update', (broadcast) => {
-      console.log(`📡 Tram data broadcast received for ${broadcast.tramId}:`, broadcast.data);
-      console.log(`🔍 Checking if ${broadcast.tramId} matches our tramId: ${this.config.tramId}`);
-      if (broadcast.tramId === this.config.tramId) {
-        console.log(`✅ Match! Processing ${broadcast.tramId} broadcast data`);
-        this.processGPSData(broadcast.data, 'websocket-tram-broadcast');
-      } else {
-        console.log(`❌ No match. Ignoring ${broadcast.tramId} data (we're listening for ${this.config.tramId})`);
-      }
-    });
-
-    this.socket.on('gps-error', (error) => {
-      console.warn('❌ GPS data error:', error);
-      this.notifyError(error.message || 'GPS data error');
-    });
-
-    this.socket.on('tram-error', (error) => {
-      console.warn(`❌ Tram data error for ${error.tramId}:`, error);
-      if (error.tramId === this.config.tramId) {
-        this.notifyError(error.message || 'Tram data error');
-      }
-    });
-    
-    // Utility events
-    this.socket.on('pong', (data) => {
-      console.log('🏓 Pong received, latency:', Date.now() - data.timestamp, 'ms');
-    });
-  }
-  
-  processGPSData(gpsData, source) {
-    console.log(`🔄 Processing GPS data from ${source} for ${this.config.tramId}:`, gpsData);
-
-    if (!this.isValidGPSData(gpsData.c) || !this.isValidGPSData(gpsData.p)) {
-      console.warn('⚠️ Invalid GPS data received:', gpsData);
-      console.warn('⚠️ Expected format: { c: { lat: X, lon: Y, t: timestamp }, p: { lat: X, lon: Y, t: timestamp }, s: "active" }');
-      return;
-    }
-    
-    // Store previous GPS
-    this.previousGPS = this.currentGPS ? { ...this.currentGPS } : null;
-    
-    // Parse and store current GPS
-    this.currentGPS = {
-      lat: parseFloat(gpsData.c.lat),
-      lon: parseFloat(gpsData.c.lon),
-      timestamp: gpsData.c.t || new Date().toISOString()
-    };
-    
-    // Update previous GPS if provided
-    if (gpsData.p) {
-      this.previousGPS = {
-        lat: parseFloat(gpsData.p.lat),
-        lon: parseFloat(gpsData.p.lon),
-        timestamp: gpsData.p.t || new Date(Date.now() - 5000).toISOString()
-      };
-    }
-    
-    // Notify callbacks
-    console.log(`✅ GPS data processed successfully for ${this.config.tramId}:`, {
-      current: this.currentGPS,
-      previous: this.previousGPS,
-      status: gpsData.s || 'active'
-    });
+  handleLiveSample(sample) {
+    this.currentGPS = sample.current ? { ...sample.current } : null;
+    this.previousGPS = sample.previous ? { ...sample.previous } : null;
+    this.lastStatus = sample.status || null;
+    this.lastLiveSample = sample;
 
     this.notifyGPSUpdate({
       current: this.currentGPS,
       previous: this.previousGPS,
-      status: gpsData.s || 'active',
-      source: source,
-      timestamp: Date.now()
+      status: sample.status,
+      source: sample.source,
+      timestamp: sample.timestamp
     });
   }
-  
-  requestTramData() {
-    if (this.isConnected && this.socket) {
-      console.log(`🚋 Requesting ${this.config.tramId} data...`);
-      this.socket.emit('request-tram-data', this.config.tramId);
-    } else {
-      console.warn('⚠️ Cannot request tram data - not connected');
-    }
-  }
 
-  // Legacy method for backward compatibility
-  requestGPSData() {
-    if (this.isConnected && this.socket) {
-      this.socket.emit('request-gps-data');
-    } else {
-      console.warn('⚠️ Cannot request GPS data - not connected');
-    }
-  }
-  
   // Public API methods (maintain compatibility with existing code)
   async getBothGPSPoints() {
-    if (this.isConnected && this.currentGPS) {
+    if (this.session.isConnectionHealthy() && this.lastLiveSample) {
       return {
         current: this.currentGPS,
         previous: this.previousGPS,
         fromCache: false,
         timestamp: Date.now(),
-        status: 'active',
+        status: this.lastStatus || 'active',
         source: 'websocket'
       };
     } else {
@@ -245,7 +90,7 @@ class WebSocketGPSService {
       return this.getSimulationData();
     }
   }
-  
+
   hasGPSChanged(newGPS, oldGPS) {
     if (!oldGPS || !newGPS) return true;
 
@@ -255,25 +100,26 @@ class WebSocketGPSService {
 
     return latDiff > threshold || lonDiff > threshold;
   }
-  
+
   isGPSDataStale(timestamp, staleThresholdMs = 60000) {
     if (!timestamp) return true;
-    
+
     const dataTime = new Date(timestamp).getTime();
     const now = Date.now();
-    
+
     return (now - dataTime) > staleThresholdMs;
   }
-  
+
   // Event subscription methods
   onGPSUpdate(callback) {
     this.onGPSUpdateCallbacks.push(callback);
+    if (this.lastLiveSample) this.notifyGPSUpdate(this.lastLiveSample, [callback]);
     return () => {
       const index = this.onGPSUpdateCallbacks.indexOf(callback);
       if (index > -1) this.onGPSUpdateCallbacks.splice(index, 1);
     };
   }
-  
+
   onConnectionChange(callback) {
     this.onConnectionChangeCallbacks.push(callback);
     return () => {
@@ -281,7 +127,7 @@ class WebSocketGPSService {
       if (index > -1) this.onConnectionChangeCallbacks.splice(index, 1);
     };
   }
-  
+
   onError(callback) {
     this.onErrorCallbacks.push(callback);
     return () => {
@@ -289,10 +135,10 @@ class WebSocketGPSService {
       if (index > -1) this.onErrorCallbacks.splice(index, 1);
     };
   }
-  
+
   // Notification methods
-  notifyGPSUpdate(data) {
-    this.onGPSUpdateCallbacks.forEach(callback => {
+  notifyGPSUpdate(data, callbacks = this.onGPSUpdateCallbacks.slice()) {
+    callbacks.forEach(callback => {
       try {
         callback(data);
       } catch (error) {
@@ -300,7 +146,7 @@ class WebSocketGPSService {
       }
     });
   }
-  
+
   notifyConnectionChange(connected) {
     this.onConnectionChangeCallbacks.forEach(callback => {
       try {
@@ -310,7 +156,7 @@ class WebSocketGPSService {
       }
     });
   }
-  
+
   notifyError(error) {
     this.onErrorCallbacks.forEach(callback => {
       try {
@@ -320,37 +166,60 @@ class WebSocketGPSService {
       }
     });
   }
-  
+
   // Utility methods
   ping() {
-    if (this.isConnected && this.socket) {
-      this.socket.emit('ping');
-    }
+    this.session.ping();
   }
-  
+
+  // Snapshot request for this tram's data. The shared session already
+  // requests both trams on every connect, so this only forces a request
+  // when the current connection has not been served yet.
+  requestTramData() {
+    this.session.requestAllTrams();
+  }
+
+  // Legacy alias - the shared snapshot covers both trams.
+  requestGPSData() {
+    this.session.requestAllTrams();
+  }
+
+  // Detach from the shared session. The page-owned connection stays open
+  // for the other tram; only the page owner closes it.
   disconnect() {
-    if (this.socket) {
-      this.socket.disconnect();
-      this.socket = null;
+    if (this.unsubscribeTram) {
+      this.unsubscribeTram();
+      this.unsubscribeTram = null;
     }
+
+    if (this.unsubscribeConnection) {
+      this.unsubscribeConnection();
+      this.unsubscribeConnection = null;
+    }
+
+    if (this.unsubscribeError) {
+      this.unsubscribeError();
+      this.unsubscribeError = null;
+    }
+
     this.isConnected = false;
   }
-  
-  // Simulation fallback (existing code)
+
+  // Simulation fallback (legacy compatibility, never enters live state)
   initializeSimulationData() {
     this.currentGPS = {
       lat: 13.612441,
       lon: 100.836478,
       timestamp: new Date().toISOString()
     };
-    
+
     this.previousGPS = {
       lat: 13.612412,
       lon: 100.836585,
       timestamp: new Date(Date.now() - 5000).toISOString()
     };
   }
-  
+
   getSimulationData() {
     return {
       current: this.currentGPS,
@@ -361,13 +230,13 @@ class WebSocketGPSService {
       source: 'simulation'
     };
   }
-  
+
   isValidGPSData(data) {
     if (!data) return false;
-    
+
     const lat = typeof data.lat === 'number' ? data.lat : parseFloat(data.lat);
     const lon = typeof data.lon === 'number' ? data.lon : parseFloat(data.lon);
-    
+
     return !isNaN(lat) && !isNaN(lon) &&
            lat >= -90 && lat <= 90 &&
            lon >= -180 && lon <= 180;
@@ -375,42 +244,36 @@ class WebSocketGPSService {
 
   // Connection status and management methods
   getConnectionStatus() {
+    const sessionStatus = this.session.getConnectionStatus();
+
     return {
-      isConnected: this.isConnected,
+      isConnected: sessionStatus.isConnected,
       hasCurrentGPS: this.currentGPS !== null,
       hasPreviousGPS: this.previousGPS !== null,
-      connectionAttempts: this.connectionAttempts,
-      maxConnectionAttempts: this.maxConnectionAttempts,
+      connectionAttempts: sessionStatus.connectionAttempts,
+      maxConnectionAttempts: sessionStatus.maxConnectionAttempts,
       lastUpdateTime: this.currentGPS ? this.currentGPS.timestamp : null,
       environment: 'browser',
-      connectionType: this.isConnected ? 'websocket' : 'simulation',
-      serverUrl: this.config.serverUrl,
-      socketId: this.socket ? this.socket.id : null,
+      connectionType: sessionStatus.isConnected ? 'websocket' : 'simulation',
+      serverUrl: sessionStatus.serverUrl,
+      socketId: sessionStatus.socketId,
       tramId: this.config.tramId
     };
   }
 
   // Check if connection is healthy
   isConnectionHealthy() {
-    return this.isConnected && this.socket && this.socket.connected;
+    return this.session.isConnectionHealthy();
   }
 
   // Get connection state for debugging
   getConnectionState() {
-    if (!this.socket) return 'not_initialized';
-    if (this.socket.connected) return 'connected';
-    if (this.socket.connecting) return 'connecting';
-    if (this.socket.disconnected) return 'disconnected';
-    return 'unknown';
+    return this.session.getConnectionState();
   }
 
-  // Force reconnection
+  // Force reconnection of the shared session
   forceReconnect() {
-    console.log('🔄 Forcing WebSocket reconnection...');
-    if (this.socket) {
-      this.socket.disconnect();
-    }
-    setTimeout(() => this.connect(), 1000);
+    this.session.forceReconnect();
   }
 
 }

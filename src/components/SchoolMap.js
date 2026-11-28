@@ -28,8 +28,10 @@ import MemoryManager from '../utils/MemoryManager.js';
 import CameraController from './CameraController.js';
 
 class SchoolMap {
-  constructor(container) {
+  constructor(container, options = {}) {
     this.container = container;
+    // Shared page-owned GPS feed session (optional dependency injection)
+    this.tramFeed = options.tramFeed || null;
     this.scene = new Scene();
     this.camera = new PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
     this.renderer = new WebGLRenderer({ antialias: true });
@@ -478,6 +480,7 @@ class SchoolMap {
     // WebSocket GPS configuration
     const gpsConfig = {
       tramId: 'tram_1', // Match the tram_1.fbx model and Redis tram_1 data entry
+      tramFeed: this.tramFeed, // Shared page-owned session, when provided
       // WebSocketGPSService will handle environment detection and defaults
     };
 
@@ -512,6 +515,7 @@ class SchoolMap {
     // WebSocket GPS configuration for tram_2
     const gpsConfig = {
       tramId: 'tram_2', // Match the tram_2.fbx model and Redis tram_2 data entry
+      tramFeed: this.tramFeed, // Shared page-owned session, when provided
       // WebSocketGPSService will handle environment detection and defaults
     };
 
