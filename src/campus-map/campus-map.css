@@ -69,6 +69,21 @@
   outline: none;
 }
 
+.building-codes {
+  fill: #3d3931;
+  stroke: #fffaf0;
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+  font: 700 21px system-ui, sans-serif;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+.building-codes .major { font-size: 25px; }
+.building-codes .compact { font-size: 17px; }
+
 .tram-markers { pointer-events: none; }
 
 .tram-markers circle {

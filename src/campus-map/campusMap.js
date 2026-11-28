@@ -81,6 +81,10 @@ export function createCampusMap(frame, options = {}) {
   const zoomIn = tools.querySelector('#zoom-in');
   const zoomOut = tools.querySelector('#zoom-out');
   const buildings = map.querySelectorAll('.buildings [role=button]');
+  const mapText = Array.from(map.querySelectorAll('.building-codes text, .tram-markers text'), (element) => ({
+    element,
+    anchor: `${element.getAttribute('x') ?? 0} ${element.getAttribute('y') ?? 0}`,
+  }));
 
   // Markers stay hidden until the first position write, so a production mount
   // starts with no sample positions.
@@ -93,6 +97,7 @@ export function createCampusMap(frame, options = {}) {
   const { x, y, width, height } = map.viewBox.baseVal;
   const center = { x: x + width / 2, y: y + height / 2 };
   const camera = { x: center.x, y: center.y, zoom: 1, angle: 0 };
+  let textAngle = 0;
   const pointers = new Map();
   let dragStart;
   let dragged = false;
@@ -119,6 +124,13 @@ export function createCampusMap(frame, options = {}) {
   function renderCamera() {
     world.setAttribute('transform',
       `translate(${camera.x} ${camera.y}) rotate(${camera.angle}) scale(${camera.zoom}) translate(${-center.x} ${-center.y})`);
+    // Positions follow the map, while glyphs counter-rotate around their anchors.
+    if (textAngle !== camera.angle) {
+      textAngle = camera.angle;
+      for (const { element, anchor } of mapText) {
+        element.setAttribute('transform', `rotate(${-textAngle} ${anchor})`);
+      }
+    }
     compass.style.transform = `rotate(${defaultBearing + camera.angle}deg)`;
     zoomIn.disabled = camera.zoom >= maxZoom;
     zoomOut.disabled = camera.zoom <= minZoom;
