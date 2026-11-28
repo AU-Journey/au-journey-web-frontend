@@ -23,15 +23,11 @@ class MapManager {
    * @param {string} [opts.dracoPath] - path to DRACO decoders
    * @param {string} [opts.ktx2Path] - path to BasisU / KTX2 transcoder
    * @param {number} [opts.maxConcurrency] - parallel fetch limit (network-aware by default)
-   * @param {string} [opts.primaryId] - override hard-coded primary map id
-   * @param {string} [opts.secondaryId] - override hard-coded secondary map id
    */
   constructor(scene, opts = {}) {
     this.scene = scene;
 
     // ---- Hard-coded sequence identifiers ----
-    this.primaryId = opts.primaryId || 'school_main';
-    this.secondaryId = opts.secondaryId || 'school_secondary';
 
     // ---- Environment & network heuristics ----
     this.isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
@@ -190,7 +186,6 @@ class MapManager {
   // ---------- Core loading API ----------
   /**
    * Load a map. When progressive=true and higher variants exist, will upgrade in the background.
-   * If the loaded map is the **primary** (school_main), this will automatically schedule the **secondary** (school_secondary).
    * @param {string} id
    * @param {{quality?:'low'|'medium'|'high'|'auto', progressive?:boolean, priority?:number}} [opts]
    * @returns {Promise<THREE.Object3D>} resolves when the first attached variant is in scene
@@ -211,23 +206,14 @@ class MapManager {
 
     // Enqueue initial variant (blocking promise)
     const first = await this._enqueueAndAwait({ id, variant: initial, priority });
-    if (token !== mapData.upgradeToken) return first; // superseded
+    if (this.disposed || token !== mapData.upgradeToken) {
+      if (first) disposeObject(first);
+      throw new DOMException('Map load cancelled', 'AbortError');
+    }
+    if (!first) throw new Error(`Map '${id}' has no scene`);
 
     // Mark as current
     this._attachVariant(mapData, first, initial, /*upgrade*/ false);
-
-    // --- Hard-coded sequence: if we just attached the PRIMARY, start loading SECONDARY ---
-    if (id === this.primaryId) {
-      const sec = this.maps.get(this.secondaryId);
-      if (sec && !sec.loaded) {
-        // schedule with lower priority so it never blocks first render
-        this._enqueue({
-          id: this.secondaryId,
-          variant: this._chooseInitialVariant(sec, 'auto'),
-          priority: priority + 1
-        });
-      }
-    }
 
     // Optional progressive upgrades for the map we just loaded
     if (opts.progressive !== false) {
@@ -254,6 +240,7 @@ class MapManager {
     }
 
     const model = await this.loadMap(id, { progressive: true, priority: 0 });
+    if (this.disposed) throw new DOMException('Map load cancelled', 'AbortError');
     const mapData = this.maps.get(id);
     if (mapData && !mapData.inScene) {
       this.scene.add(mapData.model);
@@ -302,8 +289,11 @@ class MapManager {
       this._loadVariantArrayBuffer(mapData, variant, controller.signal)
         .then(({ arrayBuffer, url }) => this._parseGLB(arrayBuffer, url))
         .then((gltf) => {
-          if (token !== mapData.upgradeToken) return null; // superseded
           const sceneNode = gltf?.scene || gltf?.scenes?.[0] || null;
+          if (controller.signal.aborted || token !== mapData.upgradeToken) {
+            if (sceneNode) disposeObject(sceneNode);
+            throw new DOMException('Map load cancelled', 'AbortError');
+          }
 
           if (job.resolve) {
             // Initial attach
@@ -569,9 +559,11 @@ class MapManager {
 
   /** Dispose all maps & cancel pending */
   dispose() {
-    // Abort any in-flight fetches
-    this.queue.forEach((j) => j.controller?.abort?.());
-    this.active.forEach((j) => j.controller?.abort?.());
+    this.disposed = true;
+    for (const job of [...this.queue, ...this.active]) {
+      job.controller.abort();
+      job.reject?.(new DOMException('Map load cancelled', 'AbortError'));
+    }
     this.queue = [];
     this.active.clear();
 

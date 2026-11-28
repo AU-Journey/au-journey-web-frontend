@@ -10,7 +10,7 @@ import {
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import TramMovement from './TramMovement.js';
-import LoadingUI from './LoadingUI';
+import LoadingUI from './LoadingUI.js';
 import WeatherSystem from './WeatherSystem.js';
 // Removed WeatherDisplay UI per request
 import TramTracker from './TramTracker.js';
@@ -26,16 +26,61 @@ import PerformanceMonitor from '../utils/PerformanceMonitor.js';
 import MapManager from './MapManager.js';
 import MemoryManager from '../utils/MemoryManager.js';
 import CameraController from './CameraController.js';
+import SceneLifecycle from './SceneLifecycle.js';
 
 class SchoolMap {
+  // Ownership contract for the view coordinator:
+  // - Construct with { tramFeed, presentation, showLoadingUI, onReady, onFailure }.
+  //   presentation starts as 'primary' or 'preview'. showLoadingUI false
+  //   suppresses the standalone body-wide loading overlay for embedded panes.
+  // - onReady fires once after every required asset (school_main,
+  //   school_secondary, tram_1, tram_2) is attached and a frame rendered at
+  //   nonzero pane size. GPS state and optional effects never gate readiness.
+  // - onFailure fires once with { stage, error } for WebGL initialization,
+  //   required asset, and startup render failures; the view tears itself down
+  //   and later asset callbacks stay inert.
+  // - setPresentation('primary' | 'preview') switches the draw budget in
+  //   place: one renderer, one camera, one scene, viewpoint preserved.
+  //   Preview draws at about 12 fps with drawing pixel ratio capped at 1 and
+  //   camera input suppressed while keeping live tram positions.
+  // - getLifecycleStatus() reports state for status displays.
   constructor(container, options = {}) {
     this.container = container;
     // Shared page-owned GPS feed session (optional dependency injection)
     this.tramFeed = options.tramFeed || null;
+
+    this.lifecycle = new SceneLifecycle({
+      onReady: options.onReady || null,
+      onFailure: options.onFailure || null
+    });
+    this.lifecycle.setPresentation(options.presentation === 'preview' ? 'preview' : 'primary');
+
+    this.disposed = false;
+    this.renderErrorLogged = false;
+    this.lastAppliedSize = null;
+    this.animationFrameId = null;
+    this.cameraFocusTimer = null;
+    this.paneObserver = null;
+    this.windowResizeHandler = null;
+
+    // Loading UI. Embedded panes suppress the body-wide overlay.
+    this.loadingUI = new LoadingUI({ suppress: options.showLoadingUI === false });
+    if (!this.loadingUI.suppressed) {
+      this.loadingUI.show();
+    }
+
     this.scene = new Scene();
-    this.camera = new PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-    this.renderer = new WebGLRenderer({ antialias: true });
-    this.controls = null;
+    this.camera = new PerspectiveCamera(75, 1, 0.1, 1000);
+
+    // WebGL context creation can fail; the failure must reach the coordinator
+    // instead of escaping the constructor on the legacy entry.
+    this.renderer = null;
+    try {
+      this.renderer = new WebGLRenderer({ antialias: true });
+    } catch (error) {
+      this.handleLifecycleFailure('webgl-init', error);
+      return;
+    }
 
     // Base-aware asset prefix for local and nested deployments
     this.baseUrl = import.meta.env.BASE_URL || '/';
@@ -43,10 +88,7 @@ class SchoolMap {
     // Pass baseUrl + renderer to MapManager so it prefixes /models/* correctly
     this.mapManager = new MapManager(this.scene, {
       baseUrl: this.baseUrl,
-      renderer: this.renderer,
-      // If your decoders live elsewhere, customize:
-      // dracoPath: `${this.baseUrl}libs/draco/`,
-      // ktx2Path: `${this.baseUrl}libs/basis/`,
+      renderer: this.renderer
     });
 
     this.tramMovement = null;
@@ -79,23 +121,29 @@ class SchoolMap {
     this.weatherUpdateInterval = 5000; // 5 seconds
     this.tramUpdateInterval = 100; // 100ms for smooth tram movement
 
-    // Loading UI
-    this.loadingUI = new LoadingUI();
-    this.loadingUI.show();
-
-    this.init();
-
     // GPS route points from config (kept for fallback purposes only)
     this.gpsPoints = gpsRoute;
+
+    try {
+      this.init();
+    } catch (error) {
+      this.handleLifecycleFailure('scene-init', error);
+    }
   }
 
   init() {
     // Apply rendering optimizations from utility FIRST
     applyRendererDefaults(this.renderer);
 
-    // Renderer setup with proper sizing (after optimization)
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    // Pane-driven sizing. The observer reports layout size, which ignores
+    // transition-time CSS transforms, so a moving or scaling pane never feeds
+    // transformed dimensions into the drawing buffer.
+    this.attachPaneObserver();
+    this.resizeToPane(this.getPaneSize());
+
     this.renderer.setClearColor(0xbfd1e5); // Sky blue background
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
     this.container.appendChild(this.renderer.domElement);
 
     // Camera setup: focus on a central area
@@ -162,8 +210,18 @@ class SchoolMap {
     this.controls.minDistance = 20; // Prevent zooming too close
     this.controls.maxDistance = 200; // Prevent zooming too far
 
-    // Initialize camera controller for different camera modes
-    this.cameraController = new CameraController(this.camera, this.controls, this.scene);
+    // Initialize camera controller for different camera modes. The tram
+    // provider keeps follow targets working without the window global.
+    this.cameraController = new CameraController(this.camera, this.controls, this.scene, {
+      uiParent: this.container,
+      tramProvider: () => this
+    });
+
+    // Apply the initial presentation budget when starting in preview;
+    // primary matches the OrbitControls and UI defaults already in place.
+    if (this.lifecycle.presentation !== 'primary') {
+      this.applyPresentation();
+    }
 
     // Register and load maps with the MapManager
     this.initializeMaps();
@@ -173,10 +231,68 @@ class SchoolMap {
     this.loadTram2FBXModel();
 
     // Start animation loop
+    this.animateBound = this.animate.bind(this);
     this.animate();
+  }
 
-    // Handle window resize
-    window.addEventListener('resize', this.onWindowResize.bind(this));
+  attachPaneObserver() {
+    if (!this.container) return;
+    if (typeof ResizeObserver === 'function') {
+      this.paneObserver = new ResizeObserver((entries) => this.handlePaneResize(entries));
+      this.paneObserver.observe(this.container);
+      return;
+    }
+    // Fallback boundary for engines without ResizeObserver.
+    this.windowResizeHandler = () => this.resizeToPane(this.getPaneSize());
+    window.addEventListener('resize', this.windowResizeHandler);
+  }
+
+  handlePaneResize(entries) {
+    if (this.disposed || !entries || entries.length === 0) return;
+    // contentRect is the untransformed layout box of the pane.
+    const rect = entries[entries.length - 1].contentRect;
+    if (!rect) return;
+    this.resizeToPane({ width: Math.round(rect.width), height: Math.round(rect.height) });
+  }
+
+  getPaneSize() {
+    const width = this.container?.clientWidth ?? 0;
+    const height = this.container?.clientHeight ?? 0;
+    return { width, height };
+  }
+
+  // Single sizing boundary for both presentations. Skips redundant work when
+  // dimensions and pixel ratio are unchanged.
+  resizeToPane(size) {
+    if (this.disposed || !this.renderer) return;
+    this.lifecycle.setPaneSize(size.width, size.height);
+    if (!(size.width > 0) || !(size.height > 0)) {
+      this.lastAppliedSize = null;
+      return;
+    }
+
+    const pixelRatio = this.lifecycle.pixelRatioFor(
+      this.lifecycle.presentation,
+      window.devicePixelRatio || 1
+    );
+
+    const last = this.lastAppliedSize;
+    if (
+      last &&
+      last.width === size.width &&
+      last.height === size.height &&
+      last.pixelRatio === pixelRatio
+    ) {
+      return;
+    }
+
+    this.camera.aspect = size.width / size.height;
+    this.camera.updateProjectionMatrix();
+
+    if (this.renderer.getPixelRatio() !== pixelRatio) this.renderer.setPixelRatio(pixelRatio);
+    this.renderer.setSize(size.width, size.height, false);
+
+    this.lastAppliedSize = { width: size.width, height: size.height, pixelRatio };
   }
 
   async initializeMaps() {
@@ -193,48 +309,32 @@ class SchoolMap {
 
       // 1) Show the main map ASAP for fast-first-render
       await this.mapManager.switchToMap('school_main');
+      if (this.disposed || !this.mapManager) return;
       this.setMapVisibility('school_main', true);
+      this.lifecycle.markAssetAttached('school_main');
 
       // LoadingUI will automatically hide when the loading manager completes
 
       // Apply initial scene optimizations
       this.optimizeMapScene();
-      
+
       // Calculate and update map center for camera controller
       this.updateMapCenterForCamera();
 
-      // 2) Defer-load & attach the secondary map so it doesn't block first render
-      setTimeout(async () => {
-        try {
-          await this.mapManager.loadMap('school_secondary');
-          const maps = this.mapManager.getAllMaps();
-          const sec = maps.get('school_secondary');
-          if (sec && sec.model && !sec.inScene) {
-            this.scene.add(sec.model);
-            sec.inScene = true;
-            sec.model.visible = true; // both maps visible together
-          }
-          // Re-run scene touches now that secondary is in
-          this.optimizeMapScene();
-          
-          // Recalculate map center with both maps loaded
-          this.updateMapCenterForCamera();
-        } catch (err) {
-          // Failed to load secondary map
-          if (import.meta.env.DEV) {
-            console.warn('⚠️ Failed to load secondary map:', err);
-          }
-        }
-      }, 1200); // small delay keeps first render snappy
-
     } catch (error) {
-      console.error('❌ Failed to initialize maps:', error);
-      // Hide loading UI on error as a fallback
-      if (this.loadingUI) {
-        this.loadingUI.setMessage('Failed to load map');
-        this.loadingUI.setSubMessage('Please refresh to try again');
-        setTimeout(() => this.loadingUI.hide(), 2000);
-      }
+      if (!this.disposed) this.handleLifecycleFailure('required-asset:school_main', error);
+      return;
+    }
+
+    try {
+      await this.mapManager.loadMap('school_secondary');
+      if (this.disposed) return;
+      this.setMapVisibility('school_secondary', true);
+      this.optimizeMapScene();
+      this.updateMapCenterForCamera();
+      this.lifecycle.markAssetAttached('school_secondary');
+    } catch (error) {
+      if (!this.disposed) this.handleLifecycleFailure('required-asset:school_secondary', error);
     }
   }
 
@@ -298,19 +398,6 @@ class SchoolMap {
         });
       }
     }
-  }
-
-  onWindowResize() {
-    this.camera.aspect = window.innerWidth / window.innerHeight;
-    this.camera.updateProjectionMatrix();
-
-    // Maintain proper pixel ratio on resize to prevent blurriness
-    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-    const devicePixelRatio = window.devicePixelRatio || 1;
-    const performanceRatio = isMobile ? Math.min(devicePixelRatio, 2) : Math.min(devicePixelRatio, 2);
-
-    this.renderer.setPixelRatio(performanceRatio);
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
 
   getOptimalShadowMapSize() {
@@ -391,56 +478,91 @@ class SchoolMap {
   }
 
   animate() {
-    requestAnimationFrame(this.animate.bind(this));
+    if (this.disposed || !this.renderer) return;
+    this.animationFrameId = requestAnimationFrame(this.animateBound);
+    if (!this.lastAppliedSize) return;
 
     this.frameCount++;
 
-    // Mobile-optimized frame rate control (kept from your original)
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-    if (isMobile && this.frameCount % 2 === 0) {
+    const now = performance.now();
+
+    // Presentation budget: primary admits every frame, preview admits one
+    // draw per preview interval.
+    if (!this.lifecycle.shouldDrawNow(now)) {
+      return;
+    }
+
+    // Mobile-optimized frame rate control (kept from the original). The
+    // preview budget already throttles below this skip rate.
+    if (this.lifecycle.presentation === 'primary' && isMobile && this.frameCount % 2 === 0) {
       // Skip every other frame on mobile for better performance
       return;
     }
 
-    if (this.controls) {
-      this.controls.update();
+    this.lifecycle.markDrawn(now);
+    this.drawFrame(now, isMobile);
+  }
+
+  drawFrame(now, isMobile) {
+    try {
+      if (this.controls) {
+        this.controls.update();
+      }
+
+      // Update camera controller for tram following mode
+      if (this.cameraController) {
+        this.cameraController.update();
+      }
+
+      // Update weather system (throttled more aggressively on mobile)
+      const weatherUpdateInterval = isMobile
+        ? this.weatherUpdateInterval * 2
+        : this.weatherUpdateInterval;
+
+      if (this.weatherSystem && now - this.lastWeatherUpdate > weatherUpdateInterval) {
+        this.weatherSystem.update(now);
+        this.lastWeatherUpdate = now;
+        // WeatherDisplay UI removed, but background/lighting still react to weather
+      }
+
+      // Update tram tracking if tram is moving (throttled)
+      if (now - this.lastTramUpdate > this.tramUpdateInterval) {
+        this.updateTramTracking();
+        this.lastTramUpdate = now;
+      }
+
+      // Apply distance-based culling for performance
+      updateDistanceCulling(this.camera, this.scene, this.frameCount);
+
+      // Update performance monitor
+      if (this.performanceMonitor) {
+        this.performanceMonitor.update(this.renderer, this.scene, this.camera);
+      }
+
+      // Update memory manager
+      if (this.memoryManager) {
+        this.memoryManager.update();
+      }
+
+      this.renderer.render(this.scene, this.camera);
+    } catch (error) {
+      if (this.lifecycle.ready) {
+        // Runtime frame errors after readiness stay non-fatal but visible.
+        if (!this.renderErrorLogged) {
+          console.error('Error rendering frame:', error);
+          this.renderErrorLogged = true;
+        }
+        return;
+      }
+      this.handleLifecycleFailure('startup-render', error);
+      return;
     }
 
-    // Update camera controller for tram following mode
-    if (this.cameraController) {
-      this.cameraController.update();
+    if (this.lifecycle.state === 'starting') {
+      const { width, height } = this.getPaneSize();
+      this.lifecycle.markFirstFrameRendered(width, height);
     }
-
-    // Update weather system (throttled more aggressively on mobile)
-    const currentTime = performance.now();
-    const weatherUpdateInterval = isMobile ? this.weatherUpdateInterval * 2 : this.weatherUpdateInterval;
-
-    if (this.weatherSystem && currentTime - this.lastWeatherUpdate > weatherUpdateInterval) {
-      this.weatherSystem.update(currentTime);
-      this.lastWeatherUpdate = currentTime;
-      // WeatherDisplay UI removed, but background/lighting still react to weather
-    }
-
-    // Update tram tracking if tram is moving (throttled)
-    if (currentTime - this.lastTramUpdate > this.tramUpdateInterval) {
-      this.updateTramTracking();
-      this.lastTramUpdate = currentTime;
-    }
-
-    // Apply distance-based culling for performance
-    updateDistanceCulling(this.camera, this.scene, this.frameCount);
-
-    // Update performance monitor
-    if (this.performanceMonitor) {
-      this.performanceMonitor.update(this.renderer, this.scene, this.camera);
-    }
-
-    // Update memory manager
-    if (this.memoryManager) {
-      this.memoryManager.update();
-    }
-
-    this.renderer.render(this.scene, this.camera);
   }
 
   // Method to update tram position from live GPS (legacy method - Redis is now primary)
@@ -496,7 +618,8 @@ class SchoolMap {
     // TramMovement initialized with Redis integration
 
     // Wait a moment for initial positioning to complete
-    setTimeout(() => {
+    this.cameraFocusTimer = setTimeout(() => {
+      if (this.disposed) return;
       if (this.tramMovement && this.tramMovement.lastKnownPosition) {
         this.focusCameraOnTram();
         this.cameraFocused = true;
@@ -535,7 +658,7 @@ class SchoolMap {
     const loader = new FBXLoader();
     // Base-aware FBX URL for nested deployments
     const modelPath = `${this.baseUrl}models/tram_1.fbx`;
-    loader.load(modelPath, async (object) => {
+    loader.load(modelPath, this.attachRequiredTram('tram_1', async (object) => {
       this.tram = object;
       // Center and scale tram model
       const bbox = new Box3().setFromObject(this.tram);
@@ -579,6 +702,7 @@ class SchoolMap {
 
       // Initialize tram movement first, then focus camera after GPS data arrives
       await this.initializeTramMovement();
+      if (this.disposed) return;
 
       // Focus camera on a reasonable default position initially
       this.camera.position.set(0, 30, 60);
@@ -587,16 +711,14 @@ class SchoolMap {
         this.controls.target.set(0, 0, 0);
         this.controls.update();
       }
-    }, undefined, (error) => {
-      console.error('Error loading Tram.fbx:', error);
-    });
+    }), undefined, (error) => this.handleLifecycleFailure('required-asset:tram_1', error));
   }
 
   loadTram2FBXModel() {
     const loader = new FBXLoader();
     // Base-aware FBX URL for nested deployments
     const modelPath = `${this.baseUrl}models/tram_2.fbx`;
-    loader.load(modelPath, async (object) => {
+    loader.load(modelPath, this.attachRequiredTram('tram_2', async (object) => {
       this.tram2 = object;
       // Center and scale tram model
       const bbox = new Box3().setFromObject(this.tram2);
@@ -640,10 +762,23 @@ class SchoolMap {
 
       // Initialize tram_2 movement
       await this.initializeTram2Movement();
+    }), undefined, (error) => this.handleLifecycleFailure('required-asset:tram_2', error));
+  }
 
-    }, undefined, (error) => {
-      console.error('Error loading tram_2.fbx:', error);
-    });
+  attachRequiredTram(tramId, attach) {
+    return async (object) => {
+      if (this.disposed) {
+        disposeObject(object);
+        return;
+      }
+
+      try {
+        await attach(object);
+        this.lifecycle.markAssetAttached(tramId);
+      } catch (error) {
+        this.handleLifecycleFailure(`required-asset:${tramId}`, error);
+      }
+    };
   }
 
   // Focus camera on tram (called when tram position is updated)
@@ -833,8 +968,91 @@ class SchoolMap {
     return this.mapCenter.clone();
   }
 
+  // Presentation control for the view coordinator. Switching roles keeps the
+  // single scene, camera, and renderer and never repositions the viewpoint.
+  // Returns false for unknown modes, settled views, and no-op requests.
+  setPresentation(mode) {
+    if (this.disposed || !this.renderer) return false;
+    if (!this.lifecycle.setPresentation(mode)) return false;
+    this.applyPresentation();
+    return true;
+  }
+
+  applyPresentation() {
+    const mode = this.lifecycle.presentation;
+    if (this.controls) {
+      this.controls.enabled = mode === 'primary';
+    }
+    if (this.cameraController) {
+      this.cameraController.setSuspended(mode === 'preview');
+    }
+    this.resizeToPane(this.getPaneSize());
+  }
+
+  getPresentationMode() {
+    return this.lifecycle.presentation;
+  }
+
+  isReady() {
+    return this.lifecycle.ready;
+  }
+
+  getLifecycleStatus() {
+    return this.lifecycle.getStatus();
+  }
+
+  // Central failure boundary. Notifies the coordinator once, keeps the legacy
+  // loading message on the standalone entry, and tears the view down so no
+  // loop, timer, listener, or late asset callback survives.
+  handleLifecycleFailure(stage, error) {
+    const firstFailure = this.lifecycle.fail(stage, error);
+    if (!firstFailure) return;
+
+    if (import.meta.env.DEV) {
+      console.error(`3D view failed at ${stage}:`, error);
+    }
+
+    // Legacy loading fallback on the standalone entry
+    if (this.loadingUI && !this.loadingUI.suppressed) {
+      const errorOverlay = this.loadingUI;
+      errorOverlay.show();
+      errorOverlay.setMessage('Failed to load map');
+      errorOverlay.setSubMessage('Please refresh to try again');
+      setTimeout(() => errorOverlay.dispose(), 2000);
+      this.loadingUI = null;
+    }
+
+    this.dispose();
+  }
+
   // Dispose of resources and cleanup
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.lifecycle.markDisposed();
+    this.loadingUI?.dispose();
+
+    // Stop the render loop first so teardown is never observed mid-frame.
+    if (this.animationFrameId !== null) {
+      cancelAnimationFrame(this.animationFrameId);
+      this.animationFrameId = null;
+    }
+
+    if (this.paneObserver) {
+      this.paneObserver.disconnect();
+      this.paneObserver = null;
+    }
+
+    if (this.windowResizeHandler) {
+      window.removeEventListener('resize', this.windowResizeHandler);
+      this.windowResizeHandler = null;
+    }
+
+    if (this.cameraFocusTimer !== null) {
+      clearTimeout(this.cameraFocusTimer);
+      this.cameraFocusTimer = null;
+    }
+
     // Dispose tram movement system and Redis connection
     if (this.tramMovement) {
       this.tramMovement.dispose();
@@ -847,9 +1065,9 @@ class SchoolMap {
       this.tramMovement2 = null;
     }
 
-    // Dispose weather system
+    // Dispose weather system (no teardown API of its own)
     if (this.weatherSystem) {
-      this.weatherSystem.dispose();
+      this.weatherSystem.dispose?.();
       this.weatherSystem = null;
     }
 
@@ -885,6 +1103,22 @@ class SchoolMap {
     if (this.cameraController) {
       this.cameraController.dispose();
       this.cameraController = null;
+    }
+
+    // Dispose orbit controls and their DOM listeners
+    if (this.controls) {
+      this.controls.dispose();
+      this.controls = null;
+    }
+
+    // Release the WebGL context and remove the canvas from the pane
+    if (this.renderer) {
+      const canvas = this.renderer.domElement;
+      if (canvas && canvas.parentNode) {
+        canvas.parentNode.removeChild(canvas);
+      }
+      this.renderer.dispose();
+      this.renderer.forceContextLoss();
     }
 
     // SchoolMap resources disposed
