@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suvarnabhumi Campus tram map</title>
+  <style>
+    :root {
+      font-family: system-ui, sans-serif;
+      color: var(--foreground, #212d28);
+    }
+
+    body { margin: 0; }
+    button { font: inherit; }
+
+    .preview {
+      max-width: 960px;
+      margin: auto;
+      padding: 20px 0 12px;
+    }
+
+    .preview-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding: 0 4px;
+      margin-bottom: 12px;
+    }
+
+    .preview-header h1 {
+      margin: 0 0 3px;
+      font-size: clamp(18px, 3.6vw, 25px);
+      font-weight: 650;
+      letter-spacing: -.025em;
+    }
+
+    .campus-name, .sample-status {
+      margin: 0;
+      color: var(--muted-foreground, #53635b);
+      font-size: 12px;
+    }
+
+    .sample-status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .sample-status::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #488b73;
+    }
+
+    .map-frame {
+      position: relative;
+      isolation: isolate;
+      height: clamp(530px, 144vw, 740px);
+      overflow: hidden;
+      border: 1px solid #d5dfd6;
+      border-radius: 14px;
+      background: #edf1eb;
+      color: #22332c;
+    }
+
+    .map-art {
+      display: block;
+      height: 100%;
+      width: 100%;
+      touch-action: none;
+      user-select: none;
+      cursor: grab;
+    }
+
+    .map-art:active { cursor: grabbing; }
+
+    .campus { fill: #f5f4ed; }
+    .green { fill: #dbe8d9; }
+    .parking { fill: #e4e8e3; }
+    .pitch { fill: #c7dbc4; }
+    .water { fill: #b6d9e0; }
+    .canal { fill: none; stroke: #b6d9e0; stroke-linecap: round; stroke-linejoin: round; }
+    .canal-west { stroke-width: 23; }
+    .canal-east { stroke-width: 30; }
+    .parking-canal { stroke-width: 9; }
+
+    .roads {
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+
+    .road-edge, .service-edge { stroke: #c8d2c9; }
+    .road-edge { stroke-width: 13; }
+    .service-edge { stroke-width: 9; }
+    .road-fill, .service-fill { stroke: #fffefa; }
+    .road-fill { stroke-width: 9; }
+    .service-fill { stroke-width: 5; }
+    .parking-lanes { stroke: #fafbf6; stroke-width: 3; }
+    .courtyards { fill: #e6e8d9; }
+
+    .buildings {
+      fill: #d9cfc2;
+      stroke: #b8aa99;
+      stroke-width: 1.4;
+      stroke-linejoin: round;
+    }
+
+    .buildings .landmark {
+      fill: #d0bdab;
+      stroke: #aa9480;
+    }
+
+    .buildings [role=button] { cursor: pointer; }
+
+    .buildings [role=button]:is(:hover, :focus-visible, .selected) {
+      fill: #bdcdbd;
+      stroke: #496754;
+      stroke-width: 3;
+      outline: none;
+    }
+
+    .tram-markers { pointer-events: none; }
+
+    .tram-markers circle {
+      stroke: #fff;
+      stroke-width: 4;
+    }
+
+    .tram-one { fill: #a3324c; }
+    .tram-two { fill: #186959; }
+
+    .tram-markers text {
+      fill: #fff;
+      font-weight: 700;
+      font-size: 21px;
+      text-anchor: middle;
+      dominant-baseline: central;
+    }
+
+    .map-tools {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      display: grid;
+      gap: 6px;
+    }
+
+    .map-tools button, .place button {
+      display: grid;
+      place-items: center;
+      box-sizing: border-box;
+      padding: 0;
+      border: 1px solid #cdd8ce;
+      border-radius: 9px;
+      background: #fffefa;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    .map-tools button {
+      width: 42px;
+      height: 42px;
+    }
+
+    .map-tools button:hover, .place button:hover { background: #f2f6ef; }
+    .map-tools button:disabled { color: #647168; cursor: default; }
+
+    button:focus-visible, a:focus-visible {
+      outline: 2px solid #205c49;
+      outline-offset: 2px;
+    }
+
+    .map-art:focus-visible {
+      outline: 2px solid #205c49;
+      outline-offset: -3px;
+    }
+
+    .north-needle { transform-origin: center; transform: rotate(73deg); }
+
+    .place {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      width: fit-content;
+      max-width: calc(100% - 24px);
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 5px 5px 5px 12px;
+      font-size: 13px;
+      font-weight: 650;
+      border: 1px solid #cdd8ce;
+      border-radius: 10px;
+      background: #fffefa;
+    }
+
+    .place[hidden] { display: none; }
+    .place button { width: 30px; height: 30px; flex-shrink: 0; }
+
+    .attribution {
+      position: absolute;
+      left: 8px;
+      bottom: 8px;
+      padding: 3px 5px;
+      border-radius: 4px;
+      background: #fffefa;
+      color: #43584b;
+      font-size: 10px;
+    }
+
+    .attribution a { color: inherit; }
+
+    @media (max-width: 520px) {
+      .preview { padding-top: 12px; }
+      .map-tools { right: 8px; bottom: 8px; }
+    }
+
+    @media (forced-colors: active) {
+      .map-art { forced-color-adjust: none; background: #edf1eb; }
+      .buildings [role=button]:focus-visible { stroke: #213c32; }
+    }
+  </style>
+</head>
+<body>
+  <main class="preview">
+    <header class="preview-header">
+      <div>
+        <h1>Campus tram map</h1>
+        <p class="campus-name">Assumption University · Suvarnabhumi Campus</p>
+      </div>
+      <p class="sample-status">Sample positions</p>
+    </header>
+
+    <section class="map-frame" aria-label="Campus map preview">
+      <svg class="map-art" viewBox="0 81 744 1218" tabindex="0" role="group"
+        aria-label="Interactive campus map"
+        aria-description="Drag to pan. Shift-drag to rotate, or turn with two fingers. Arrow keys pan, brackets rotate, plus and minus zoom, and Home resets the view."
+        xmlns="http://www.w3.org/2000/svg">
+        <g id="map-world">
+          <!-- OpenStreetMap campus way 278247833 and surrounding geometry, projected with projectPosition. -->
+          <!-- Campus extent, waterways, and grounds -->
+          <g class="grounds" aria-hidden="true">
+            <path d="M82.2 1127.9 81.9 1118 72.3 733.5 74.3 602.1 87.7 505.1 89 497.2 91.4 480.1 63.7 407.9 63 386 90.9 351 55 329 59.1 121.4 302.2 128.2 302.9 208.7 532.5 208.3 583.3 340.5 583.4 363.9 546.6 383.1 527.5 397.4 517.6 409.4 507.3 429.4 505.1 439 518.1 440.4 571.5 440.4 581.7 443 595.7 442.1 658.4 419 680.4 414.4 717.5 417.6 719.8 546.3 718 558.6 652.6 535.2 504.1 503.5 487.3 496.7 436.9 488.2 430.1 486.6 374.6 473.8 362.2 470.2 362.2 474.7 364.7 535.1 384 746.2 385.5 759.5 387.2 775.6 410.9 993.8 430.8 1177 432.8 1194.9 330.4 1172 266.8 1157.8 248.5 1153.7 137.8 1129 86.3 1135.9 Z" class="campus"/>
+            <path d="M426.7 366.3 235.9 367.6 235.8 394.9 275.2 416.8 312.2 442.5 348.9 465.3 374.6 473.8 430.1 486.6 438.3 465.9 429.6 449.2 Z" class="green"/>
+            <path d="M199.8 432 200.9 511.2 94.9 511.8 91.4 496 135.7 493.1 142.4 455.6 174.1 453.4 175.2 431 183.9 425.9 195 424.4 Z" class="green"/>
+            <path d="M216.7 1100 220.3 1107.2 228.4 1111 234.1 1115.2 246.9 1150.4 137.2 1125.8 86.2 1132.7 82.1 1124.8 81.8 1115 72.3 734.2 74.3 604.1 87.6 508 88.8 500.2 91.2 499 94.7 514.7 98.2 515.9 99.3 563.8 100.3 605.9 101.3 645.7 102.4 691.5 103.2 725.8 103.6 742.8 104 760.3 106.4 860.7 108.1 931.8 107.6 939.4 107 945.9 103.4 959.7 97.4 991 94.6 1013.5 96.2 1053 96.9 1062.3 98.9 1068.7 101.9 1074.6 107.4 1082 119 1090.2 136.1 1097 149 1099.9 Z" class="green"/>
+            <path d="M220.5 1078.4 230.1 1085 231.2 1093.5 218.1 1102.8 149.7 1102.8 136.7 1099.8 119.4 1092.9 107.7 1084.7 102.1 1077.2 99.1 1071.2 97.1 1064.8 96.4 1055.4 94.8 1015.5 97.6 992.8 103.7 961.2 107.3 947.3 136.5 946.3 136.6 952.7 156.9 952.3 156.7 945.4 222.8 943.2 223.2 955.4 211.3 955.6 203.3 959.8 195.4 962.6 191 962.1 186.7 964 182.9 966.4 175.4 967.8 152.2 965.2 141.7 965.6 134.3 969.1 126.5 968.5 117.8 970.8 112.4 975.2 112.9 986.6 112.2 998.3 112.5 1013.1 109.1 1027.8 113.2 1038.1 125.5 1052.5 141.7 1067 153.1 1076.2 167.3 1081 180.3 1081.9 189.8 1084.1 201.2 1085.8 216.1 1083.1 Z" class="green"/>
+            <path d="M328.7 1138.5 330.4 1172 266.8 1157.8 244.6 1104.9 244.2 1096.3 259.1 1117.6 269.9 1128.8 280.6 1136.2 290.1 1139.3 299.3 1136.8 314.5 1139.8 Z" class="green"/>
+            <path d="M384 746.2 385.5 759.5 381.1 759.3 365.7 759.4 365.7 775.6 381.1 775.6 387.2 775.6 410.9 993.8 406.1 993.7 382.9 994.4 383.1 1002 369.8 1002.5 358.8 1002.3 356 999.2 352.6 997.2 347.6 996.9 346.6 940.6 346.5 936.4 345.1 859.7 344.2 847.3 343.3 756.6 343.1 745.5 Z" class="green"/>
+            <path d="M230.5 943.3 281.5 942.3 303.9 941.9 304.1 951.9 324.3 951.3 324.3 941.2 346.6 940.6 347.6 996.9 342.8 997.2 338.8 1000 334.3 1003.3 323.7 1002.3 317.8 1002.3 304.3 1004.3 298.5 1003.7 293.6 992.9 288.6 984.5 287 983.4 284 980.4 282.2 974.6 280.8 968 275.7 963.2 268.5 958.7 262.1 957.4 250.7 956 243.3 954.4 231.2 954.8 Z" class="green"/>
+            <path d="M362.7 1013.4 370 1013.3 370.1 1019 383.3 1018.3 383.6 1034.4 376.9 1034.8 377.1 1041.7 400.3 1040.5 407.5 1040 411.1 1092.2 412 1106.1 398.7 1106.5 398.3 1092.3 398.2 1088.1 380.4 1088.3 380.8 1107.4 371.7 1107.5 372.4 1137.1 352.3 1138.2 350.1 1135.9 349.3 1094.2 348.1 1026.4 352 1026.6 355.1 1024.3 359.6 1021 361.3 1017.4 Z" class="green"/>
+            <path d="M131.8 759.3 104.3 759.9 106.7 861.3 134.4 860.5 134.2 849.6 137.4 849.5 136.2 784.7 132.3 784.8 Z" class="green"/>
+            <path d="M319.2 757 343.3 756.6 344.2 847.3 345.1 859.7 323.2 860.9 322.8 848 317.6 848.1 315.8 782.1 319.6 782 Z" class="green"/>
+            <path d="M136.2 933.3 138.6 933.2 137.4 871.9 134.6 871.9 134.4 860.5 106.7 861.3 108.4 933.1 107.9 940.7 136.4 940.2 Z" class="green"/>
+            <path d="M338.2 552.4 246.2 552.3 235.3 429.3 280.6 444.5 327.8 483.8 339.2 494.8 Z" class="green"/>
+            <path d="M518.6 461.7 539 478 667.6 475.6 680.4 414.4 658.4 419 595.7 442.1 581.7 443 571.5 440.4 518.1 440.4 Z" class="parking"/>
+            <path d="M663.4 488.8 652.6 535.2 648.6 533.9 631.8 528.5 614 522.8 599.7 518.3 588.1 514.6 588.9 489.6 Z" class="parking"/>
+            <path d="M547.6 363.6 449.3 364.4 441.4 369.5 442.4 447.2 444.1 452.8 448 456.4 453.7 459.2 487.3 464.7 498.6 444.3 501.8 429.5 504.6 416.5 506.3 410.7 509.1 404.9 511.6 400.5 518.8 392.3 529.4 382.4 547.9 374.3 Z" class="parking"/>
+            <path d="M491.4 479.3 443.9 467.1 436.9 488.2 487.3 496.7 Z" class="parking"/>
+            <path d="M198.9 649.4 105.1 649.6 105.2 682.1 199 681.9 Z" class="parking"/>
+            <path d="M117.7 255.4 89.7 255.3 89.7 273.8 117.7 273.8 Z" class="pitch"/>
+            <path d="M118.1 320.2 90.1 320.1 90.1 338.6 118.1 338.6 Z" class="pitch"/>
+            <path d="M82.3 291.6 64.3 291.6 64.4 321 82.4 320.9 Z" class="pitch"/>
+            <path d="M117.6 277.3 89.8 277.3 89.8 295.5 117.6 295.6 Z" class="pitch"/>
+            <path d="M117.6 298.4 89.5 298.4 89.5 317 117.6 317 Z" class="pitch"/>
+            <path d="M361.6 226.4 307.1 227 308.6 347.6 363.1 347 Z" class="pitch"/>
+            <path d="M557.7 310.5 557.8 334.7 550.9 345.9 523.8 346.2 512.2 336.3 512.5 311.5 522.7 301.1 550.2 300 Z" class="pitch"/>
+            <path d="M82.1 253.5 64.3 253.6 64.4 282.6 82.2 282.6 Z" class="pitch"/>
+            <path d="M126.1 127.7 73.7 127.4 73 249.2 125.4 249.5 Z" class="pitch"/>
+            <path d="M183.9 200 186.1 276.7 189.6 284.4 194.7 290.8 202.1 295.3 209.6 298.2 217.7 299.1 224.5 297.7 231.7 294.8 238.8 288 243 281 244 270.6 242.6 201.3 240.2 192.8 235 185.6 229.2 180.3 221.5 177.4 213.8 176.4 206.4 176.5 198.5 179.3 191.5 183.4 187.3 189.5 Z" class="pitch"/>
+            <path class="pitch" fill-rule="evenodd" d="M189.3 203.3 191.3 275.5 194.1 281.2 199.2 287.1 204.7 290.3 210.9 292.7 217.5 293.4 222.9 292.3 228.6 290 234.2 284.6 237 278.8 238.2 271.7 237.3 201 234.7 194.3 231.2 188.8 226.2 185.3 219.8 182.8 213.5 182 207.4 182.1 200.8 184.4 195.4 187.6 192.3 192.2 Z M218.2 230.3 210.4 230.5 210.6 239 218.4 238.8 Z"/>
+          </g>
+          <g class="water" aria-hidden="true">
+            <path d="M708.8 1265.6 723.4 1210.2 765 1163.5 795.8 1105.5 842.8 1045 866.8 956.4 855 803.5 842 757 829.2 734.2 811.4 715.4 784.4 707.6 775.1 696.1 764.9 670.8 756.1 636.1 749.5 615.4 739.8 596.5 727.6 583.5 714.1 576.1 660 554.1 626.9 541.8 583.3 525.3 496.1 507.3 428.5 499.3 362 485.5 326 465.7 277.1 429.1 246.2 415.4 205.9 406.5 180.1 405.6 151.4 412.9 133.7 421.6 120.6 436.3 109.3 452.8 99.2 464.6 82.7 474.2 64.4 475.9 -17.3 447.8 -67.9 430.2 -91 413 -127 373.6 -146.1 355.6 -165.7 344.9 -178.5 343.8 -231.6 354.3 -296.8 358.4 -331.2 351 -363 321.6 -383.6 290 -393 280.7 -410.4 279.7 -426.3 288.5 -443.5 320.1 -462 349.1 -474.6 363.3 -490 371.7 -504.4 374.2 -517.9 369.9 -536.5 352.5 -564.7 330.8 -594.9 316.3 -651.2 306.8 -706.4 301.3 -755.3 319.9 -816.6 329.5 -881.5 328.1 -929.2 311.1 -966.2 293.3 -993 293 -1016.7 302.7 -1032 328 -1052.8 363.5 -1091.4 395.9 -1173.7 452 -1210.6 462.7 -1245.6 455.2 -1280 429.9 -1298.9 395.6 -1313.1 349.6 -1329.7 335.3 -1350.4 327 -1376.6 332.6 -1430.7 366.1 -1438.3 366.3 -1560 368.1 -1675.1 273.4 -1702.8 218.1 -1868.6 271.9 -1961.5 237.7 -2007.4 230.6 -2105.9 261.9 -2188.5 349.1 -2212.5 397.6 -2258.8 413 -2291.2 386.5 -2329.1 385.3 -2392 410.1 -2412.3 419.2" class="canal canal-west"/>
+            <path d="M708.8 1265.6 142.2 1138.4 90 1142 49.7 1160.4 -75.5 1276.6 -228.2 1348.3 -321.5 1490.2 -439.4 1537.4 -544.5 1535 -639 1563.3 -769.3 1583.9 -807 1585.3 -855.4 1573.1 -888.8 1545.2 -924.7 1504.5 -971.3 1490.1 -1025.2 1492.6 -1078.9 1490.6 -1152.9 1473 -1245.8 1471.2 -1300.2 1455.3 -1332.4 1433.5 -1537.3 1279.8 -1545 1277.7 -1815.6 1206.1 -1963.9 1209.6 -2114.6 1235 -2258.1 1233.7 -2909.8 1189.8 -3381.5 1314.6 -3456.5 1361.8 -3509.2 1370.8" class="canal canal-east"/>
+            <path d="M620.8 366.5 608.3 369.4 599.3 371.7 590.6 373.9 573.2 380.5 559.2 386.3 550.2 390.8 541.7 396.5 530.1 405.4 522.4 412.9 515.3 424.5 510.2 440.4 504.9 461.8 496.1 507.3" class="canal parking-canal"/>
+            <path fill-rule="evenodd" d="M318.3 1023.3 321.3 1024.2 321.3 1030.9 323.6 1034.4 322.6 1038.4 331.3 1051.8 335.1 1052.2 338.5 1061.4 337.3 1100.3 337.5 1108.8 336.2 1119.5 333 1123.8 330.3 1130.1 327.5 1134.6 328.7 1138.5 314.5 1139.8 299.3 1136.8 290.1 1139.3 280.6 1136.2 269.9 1128.8 259.1 1117.6 244.2 1096.3 238.7 1079.5 220.5 1078.4 216.1 1083.1 201.2 1085.8 189.8 1084.1 180.3 1081.9 167.3 1081 153.1 1076.2 141.7 1067 125.5 1052.5 113.2 1038.1 109.1 1027.8 112.5 1013.1 112.2 998.3 112.9 986.6 112.4 975.2 117.8 970.8 126.5 968.5 134.3 969.1 141.7 965.6 152.2 965.2 175.4 967.8 182.9 966.4 186.7 964 191 962.1 195.4 962.6 203.3 959.8 203.6 978.6 207.3 983.8 245.8 983.6 251.2 979.5 250.7 956 262.1 957.4 268.5 958.7 275.7 963.2 280.8 968 282.2 974.6 284 980.4 287 983.4 288.6 984.5 293.6 992.9 294.5 996.9 290.5 999.9 285.8 1000.2 281.5 1004.3 261.7 1013.9 252.9 1018.7 250.2 1019.8 245.5 1026.4 241.9 1027.5 239.6 1028.9 236.2 1035.6 227.5 1044.7 218.2 1049.1 215.7 1056.8 216.7 1065 220 1065.8 241.8 1068.8 245.7 1066.5 248.4 1059.5 255.7 1049.7 266.1 1039 283.8 1029.3 296.7 1025.1 308.2 1021.9 Z M192.2 1036.7 186.3 1040.9 176.8 1038.9 169.3 1031.2 168.4 1022.1 172.5 1016.9 180.5 1015.1 185.2 1015.5 194 1013.7 194.9 1019.5 198.5 1023.5 195.7 1028 Z"/>
+            <path d="M431.9 548.7 427.7 545.7 425.4 542.6 426.8 517.9 429.4 514.8 433.5 513.5 476.1 519.6 479.1 522.2 481 525.8 480.9 544 479.2 547.1 475.9 549.3 Z"/>
+          </g>
+          <!-- Road centerlines and bridge approaches -->
+          <defs>
+            <g id="main-roads">
+            <path d="M234.1 1103.5 218.1 1102.8 149.7 1102.8 136.7 1099.8 119.4 1092.9 107.7 1084.7 102.1 1077.2 99.1 1071.2 97.1 1064.8 96.4 1055.4 94.8 1015.5 97.6 992.8 103.7 961.2 107.3 947.3 107.9 940.7 108.4 933.1"/>
+            <path d="M103.9 742.2 216.5 741.5 219 741.4 231.1 741.4 232.2 741.4 343 740.6"/>
+            <path d="M343 740.6 342.9 734.8 342.5 688.1 342 642.7 341.2 558 340.9 528.8"/>
+            <path d="M219 741.4 214.4 431.3"/>
+            <path d="M343 740.6 343.1 745.5 343.3 756.6 344.2 847.3 345.1 859.7 346.5 936.4 346.6 940.6 347.6 996.9 347.8 1009.5"/>
+            <path d="M234.1 1103.5 236.6 1108.6 240.4 1116.2 252.5 1144.7"/>
+            <path d="M347.8 1009.5 324.1 1009.1 312 1009.2 302.2 1011 289.6 1013.6 277.8 1018.4 266 1025.7 259.9 1029.9 253.5 1034.4 243.7 1043.9 236.1 1055.3 232.5 1064"/>
+            <path d="M108.4 933.1 106.7 861.3 106.4 848.4 104.3 759.9 103.9 742.2"/>
+            <path d="M350.1 1135.9 350 1128.5 349.3 1094.2 348.1 1026.4 347.8 1009.5"/>
+            <path d="M225.5 357 225.8 379.9"/>
+            <path d="M212.6 380.1 211.5 356.9"/>
+            <path d="M226.6 430.9 227.4 437.2 231.1 741.4"/>
+            <path d="M230.1 1085 231.2 1093.5 232.8 1099.5 234.1 1103.5"/>
+            <path d="M225.5 385.2 225.6 422"/>
+            <path d="M213.7 421.5 212.7 384.3"/>
+            <path d="M232.5 1064 230.1 1085"/>
+            <path d="M252.5 1144.7 256.9 1155.6 273.7 1193.3"/>
+            <path d="M295.7 356.7 431.4 355.7"/>
+            <path d="M294.6 217.2 295.7 356.7"/>
+            <path d="M295.7 356.7 225.5 357 211.5 356.9"/>
+            <path d="M432.1 358.6 431.5 357.2 431.4 355.7 431.9 354.1 432.9 353.2 434.3 352.5 435.8 352.4 437.3 352.9 438.4 354 439 355.4 439.2 356.3 439.1 356.9 438.5 358.4 437.5 359.4 436.2 360 434.6 360.2 433.2 359.5 432.1 358.6"/>
+            <path d="M212.7 384.3 212.6 380.1"/>
+            <path d="M225.8 379.9 225.5 385.2"/>
+            <path d="M214.4 431.3 213.7 421.5"/>
+            <path d="M225.6 422 226.6 430.9"/>
+            <path d="M107.9 940.7 136.4 940.2"/>
+            <path d="M136.4 940.2 156.7 939.9"/>
+            <path d="M303.7 937.2 324 936.8"/>
+            <path d="M324 936.8 346.5 936.4"/>
+            <path d="M156.7 939.9 303.7 937.2"/>
+            <path d="M273.7 1193.3 330.2 1326.1"/>
+            </g>
+            <g id="service-roads">
+            <path d="M211.5 356.9 159.6 356 150 350.5 143.8 343.9 140.5 335.2 142.8 132.2"/>
+            <path d="M486.6 472.2 470 468.8 451.7 463.8 444 460 439.6 456.1 437.3 450.2 436.2 360"/>
+            <path d="M439.2 356.3 549.2 357.7 557.3 356.4 564.2 351.3 569.3 344.3 569.8 333.8 568 322.2 526.8 215.2 433.2 216 294.6 217.2"/>
+            <path d="M103.9 742.2 103.5 725 102.6 690.4 101.5 644.1 100.6 604 99.5 561.5 98.8 523.1 102.5 516.9 107.3 514.1 170.5 512.2 194.1 511.5"/>
+            <path d="M349.3 1094.2 383.1 1093.1 383.9 1127.4 350 1128.5"/>
+            <path d="M510.1 478.3 493.1 474.6"/>
+            <path d="M491.8 469.2 499.7 467.7 515.5 467"/>
+            <path d="M663.1 482.2 648 482.4 631.3 482.5 613.9 482.7 600.1 482.8 579.8 483.1 565.2 483.2 547.8 483.4 531.9 482"/>
+            <path d="M518.6 468.2 525.8 464.7 531.3 456.8 537.9 448 546.9 443.5 565.1 443.2 572 443 579.9 446.1 599.1 444.2 605.1 443.1 613.8 439.7 630.8 432.9 647.3 426.4 664.1 419.7 663.8 458.4 663.1 482.2"/>
+            <path d="M515.5 467 518.6 468.2 521.2 469.5 526.7 473.9 528.9 477.3 531.9 482"/>
+            <path d="M106.4 848.4 131.3 848.7"/>
+            <path d="M249 557 341.2 558"/>
+            <path d="M150.8 561.8 99.5 561.5"/>
+            <path d="M197.8 604.5 100.6 604"/>
+            <path d="M197.9 690.1 102.6 690.4"/>
+            <path d="M198.7 644 101.5 644.1"/>
+            <path d="M251.8 643 342 642.7"/>
+            <path d="M295.2 689 342.5 688.1"/>
+            <path d="M398.3 1092.3 407 1091.9 409.1 1091 410.1 1089.1 407.5 1040 406.5 1027.3"/>
+            <path d="M324.3 848.1 344.2 847.3"/>
+            <path d="M352.4 569.2 353.7 636.8 352.9 640.6 350 643.2 342 642.7"/>
+            <path d="M142.8 132.2 217.3 127.2 277.7 124.7 286.7 125.9 291.5 128.7 294.9 134.3 295.3 143 294.6 217.2"/>
+            <path d="M170.9 490.9 170.5 512.2"/>
+            <path d="M362.6 707.9 363.3 729.4 361.7 731.9 355 734.7 342.9 734.8"/>
+            <path d="M435.8 352.4 433.2 216"/>
+            <path d="M531.9 482 525.1 481.2 510.1 478.3"/>
+            <path d="M493.1 474.6 486.6 472.2"/>
+            <path d="M486.6 472.2 491.8 469.2"/>
+            <path d="M383.1 1093.1 398.3 1092.3"/>
+            </g>
+          </defs>
+          <g class="roads" aria-hidden="true">
+            <use href="#main-roads" class="road-edge"/>
+            <use href="#service-roads" class="service-edge"/>
+            <use href="#main-roads" class="road-fill"/>
+            <use href="#service-roads" class="service-fill"/>
+            <g class="parking-lanes">
+            <path d="M451.7 463.8 450 377.9"/>
+            <path d="M486.6 472.2 485.6 430 485.2 411.4 484.8 393.2 484.4 375.3"/>
+            <path d="M467.7 375.5 470 468.8"/>
+            <path d="M450 377.9 451.7 376 454.5 375.3 467.7 375.5 484.4 375.3 547.9 374.3"/>
+            <path d="M518.8 392.3 484.8 393.2"/>
+            <path d="M506.3 410.7 485.2 411.4"/>
+            <path d="M501.8 429.5 485.6 430"/>
+            <path d="M647.3 426.4 648 482.4 648.6 533.9"/>
+            <path d="M630.8 432.9 631.3 482.5 631.8 528.5"/>
+            <path d="M613.8 439.7 613.9 482.7 614 522.8"/>
+            <path d="M599.1 444.2 600.1 482.8 599.7 518.3"/>
+            <path d="M579.9 446.1 579.8 483.1"/>
+            <path d="M565.1 443.2 565.2 483.2"/>
+            <path d="M546.9 443.5 547.8 483.4"/>
+            </g>
+          </g>
+          <g class="courtyards" aria-hidden="true">
+            <path d="M298.2 932 295.7 783.9 238.7 784.9 216.1 785.3 158.4 786.2 160.9 934.2 Z"/>
+            <path d="M302.4 586.7 302.5 609.8 252.9 609.5 252.7 585.9 Z"/>
+          </g>
+          <g class="buildings">
+            <path d="M266.9 813.5 242.9 814.1 242.5 797.2 203.7 797.9 204.3 815.3 185.5 815.7 187.5 898.2 207.9 897.7 208.3 914.9 247.1 914 246.7 896.4 268.8 895.9 Z" class="landmark" tabindex="0" role="button" aria-label="Cathedral of Learning"/>
+            <path d="M319.2 757 297.2 757.4 297.3 760 237 761.1 237 757.4 224 757.6 214.4 757.8 214.5 760.6 152.8 761.6 152.8 758.9 131.8 759.3 132.3 784.8 136.2 784.7 150 784.4 154.3 784.4 154.2 781.2 216 780.1 216 783.4 216.1 785.3 238.7 784.9 238.6 779.1 298.1 778.1 298.1 782.4 303.2 782.3 315.8 782.1 319.6 782 Z" tabindex="0" role="button" aria-label="St. Michael’s Hall"/>
+            <path d="M324.4 951.3 304.1 951.8 303.9 945.4 303.9 941.9 303.7 937.2 303.6 932.4 306.2 932.3 304.6 870.9 302.1 871 301.8 857 301.5 848.7 304.9 848.6 303.2 782.3 315.8 782.1 317.6 848.1 322.8 848 323.2 860.9 323.4 870.8 319.3 870.9 320.9 931.4 323.9 931.3 324 936.8 324.3 941.2 324.2 944.4 Z" tabindex="0" role="button" aria-label="St. Gabriel’s Hall"/>
+            <path d="M156.9 952.3 136.6 952.7 136.5 946.3 136.4 940.2 136.2 933.3 138.6 933.2 137.4 871.9 134.6 871.9 134.4 860.5 134.2 849.6 137.4 849.5 136.2 784.7 150 784.4 151.2 849 155.4 848.9 155.8 871.8 152 871.8 153.2 932.3 156.5 932.3 156.7 939.9 156.7 945.4 Z" tabindex="0" role="button" aria-label="St. Raphael’s Hall"/>
+            <path d="M243.6 959.8 212.9 959.7 212.8 972.1 243.6 972.2 Z" class="landmark" tabindex="0" role="button" aria-label="Sala Chaturamuk Phaichit"/>
+            <path d="M406.1 993.7 382.9 994.4 383.1 1002 369.8 1002.5 370 1013.3 370.1 1019 383.3 1018.3 383.6 1034.4 376.9 1034.8 377.1 1041.7 400.3 1040.5 400.1 1025.8 407.5 1025.5 Z" class="landmark" tabindex="0" role="button" aria-label="St. Louis Marie de Montfort Chapel"/>
+            <path d="M398.2 1088.1 380.4 1088.3 380.8 1107.4 371.7 1107.5 372.4 1137.1 373 1166.1 422 1164.9 421.7 1147.9 412.9 1148 412 1106.1 398.7 1106.5 398.3 1092.3 Z" tabindex="0" role="button" aria-label="John XXIII Conference Center"/>
+            <path d="M381.1 759.3 365.7 759.4 365.7 775.6 381.1 775.6 Z" tabindex="0" role="button" aria-label="Utility Control Center"/>
+            <path d="M371.1 705.5 347.5 705.8 344.7 552.7 359.4 553.1 Z" tabindex="0" role="button" aria-label="AU Bus Stand"/>
+            <path d="M194.6 570.3 107.2 569.6 107 595.5 194.4 596.2 Z" tabindex="0" role="button" aria-label="Albert Laurence School of Communication Arts"/>
+            <path d="M194.1 526.1 106.7 525.5 106.5 551.3 194 552 Z" tabindex="0" role="button" aria-label="Communication Arts Studio"/>
+            <path d="M194.7 612 107.2 611.5 107 637.6 194.6 638.2 Z" tabindex="0" role="button" aria-label="Montfort Del Rosario School of Architecture and Design"/>
+            <path d="M324.1 655.3 252.6 655.3 252.5 680 284.6 680 294.2 680 324.1 680 Z" tabindex="0" role="button" aria-label="Martin de Tours School of Economics"/>
+            <path d="M196.5 695.5 124.4 696.2 124.7 719.8 196.8 719.1 Z" tabindex="0" role="button" aria-label="Srisakdi Charmonman IT Building"/>
+            <path d="M324.6 607.7 324.6 564.8 252.6 562.8 252.7 585.9 302.4 586.7 302.5 609.8 252.9 609.5 252.8 631.9 324.4 632.5 Z" tabindex="0" role="button" aria-label="School of Engineering"/>
+            <path d="M323.8 698.2 294.2 698.1 284.6 698.2 252.3 698.1 252.3 722.8 323.8 722.9 Z" tabindex="0" role="button" aria-label="Martin de Tours School of Management"/>
+            <path d="M294.2 698.1 294.2 688.9 294.2 680 284.6 680 284.6 698.2 Z" tabindex="0" role="button" aria-label="Hallowed Hall of Great Thinkers"/>
+            <path d="M179.8 465.6 165.8 465.6 166.2 486.1 180.5 486.2 Z" tabindex="0" role="button" aria-label="President’s House"/>
+            <path d="M139.7 360.6 139.6 356.3 91.6 358 66.5 389 67.2 408.2 76.8 408 77.8 436.2 106.1 435.5 105.6 403.8 139.4 402.2 139.1 398.3 152.2 397.4 150.8 360.2 Z" class="landmark" tabindex="0" role="button" aria-label="AU Mall"/>
+            <path d="M282.9 144.3 150.6 140.8 150.1 155.8 282.5 159.4 Z" tabindex="0" role="button" aria-label="King David Residence Hall"/>
+            <path d="M152.4 304.1 151.9 175.2 173.7 175.1 174.2 304 Z" tabindex="0" role="button" aria-label="King Solomon Residence Hall"/>
+            <path d="M260.2 306.3 259.7 177.4 281.5 177.4 282 306.2 Z" tabindex="0" role="button" aria-label="Queen of Sheba Residence Hall"/>
+            <path d="M210.5 327.7 211.7 329.6 214.8 331.2 217.8 331.6 220.7 331.1 223 329.8 225 327.7 249.3 326.9 248.8 307.5 186.3 308.4 186.3 328.5 Z" class="landmark" tabindex="0" role="button" aria-label="Clock Tower and Museum"/>
+            <path d="M222.4 325.2 212.6 325.6 212.2 315.8 222 315.4 Z" class="landmark" tabindex="0" role="button" aria-label="Clock Tower"/>
+            <path d="M428.2 225 373.9 225.3 374.6 347 428.9 346.7 Z" class="landmark" tabindex="0" role="button" aria-label="Aquatic Center"/>
+            <path d="M505.9 260.2 444.3 260.4 444.1 223.3 505.8 223.1 Z" tabindex="0" role="button" aria-label="Indoor Swimming Pool"/>
+            <path d="M548.8 297.7 512.3 298.4 511.9 278.4 548.4 277.7 Z" tabindex="0" role="button" aria-label="Indoor Badminton Courts"/>
+            <path d="M506.5 335.2 445.1 336.1 444.1 271.9 505.5 270.9 Z" tabindex="0" role="button" aria-label="John Paul II Sports Center"/>
+            <path d="M218.2 230.3 210.4 230.5 210.6 239 218.4 238.8 Z"/>
+          </g>
+          <g class="tram-markers" aria-label="Sample tram markers">
+            <g id="tram-one" class="tram-one" role="img" aria-label="Tram 1 sample position">
+              <circle r="21"/>
+              <text aria-hidden="true">1</text>
+            </g>
+            <g id="tram-two" class="tram-two" role="img" aria-label="Tram 2 sample position">
+              <circle r="21"/>
+              <text aria-hidden="true">2</text>
+            </g>
+          </g>
+        </g>
+      </svg>
+
+      <div class="place" hidden>
+        <output aria-live="polite"></output>
+        <button type="button" aria-label="Close building information">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <path d="m4 4 8 8m0-8-8 8"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="map-tools" role="group" aria-label="Map controls">
+        <button type="button" id="map-reset" aria-label="Reset map view" title="Reset map view. Shift-drag or turn with two fingers to rotate.">
+          <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="10" stroke="#cdd8ce"/>
+            <g class="north-needle">
+              <path d="m12 4 4 12-4-2.5L8 16Z" fill="#9a374a"/>
+              <path d="m12 20-4-4 4-2.5 4 2.5Z" fill="#62796b"/>
+            </g>
+          </svg>
+        </button>
+        <button type="button" id="zoom-in" aria-label="Zoom in">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M4 9h10M9 4v10"/>
+          </svg>
+        </button>
+        <button type="button" id="zoom-out" aria-label="Zoom out">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M4 9h10"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="attribution"><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div>
+    </section>
+  </main>
+
+  <script>
+    const map = document.querySelector('.map-art');
+    const world = document.querySelector('#map-world');
+    const place = document.querySelector('.place');
+    const compass = document.querySelector('.north-needle');
+    const zoomIn = document.querySelector('#zoom-in');
+    const zoomOut = document.querySelector('#zoom-out');
+    const { x, y, width, height } = map.viewBox.baseVal;
+    const center = { x: x + width / 2, y: y + height / 2 };
+    const minZoom = 0.8;
+    const maxZoom = 4;
+    const defaultBearing = 73;
+    const toRadians = Math.PI / 180;
+    const camera = { x: center.x, y: center.y, zoom: 1, angle: 0 };
+    const pointers = new Map();
+    let dragStart;
+    let dragged = false;
+    let selectedBuilding;
+
+    // Local meter approximation for WGS84 coordinates at the campus latitude.
+    // The basemap uses this same origin, scale, and bearing.
+    function projectPosition(latitude, longitude) {
+      const east = (longitude - 100.8358) * 108189;
+      const south = (13.6131 - latitude) * 111320;
+      const bearing = defaultBearing * toRadians;
+
+      return {
+        x: 280 + east * Math.cos(bearing) - south * Math.sin(bearing),
+        y: 610 + east * Math.sin(bearing) + south * Math.cos(bearing),
+      };
+    }
+
+    const samplePositions = [
+      { id: 'tram-one', latitude: 13.61272, longitude: 100.83506 },
+      { id: 'tram-two', latitude: 13.61282, longitude: 100.83884 },
+    ];
+
+    for (const { id, latitude, longitude } of samplePositions) {
+      const position = projectPosition(latitude, longitude);
+      document.getElementById(id).setAttribute('transform', `translate(${position.x} ${position.y})`);
+    }
+
+    function renderCamera() {
+      world.setAttribute('transform',
+        `translate(${camera.x} ${camera.y}) rotate(${camera.angle}) scale(${camera.zoom}) translate(${-center.x} ${-center.y})`);
+      compass.style.transform = `rotate(${defaultBearing + camera.angle}deg)`;
+      zoomIn.disabled = camera.zoom >= maxZoom;
+      zoomOut.disabled = camera.zoom <= minZoom;
+    }
+
+    function resetCamera() {
+      Object.assign(camera, { x: center.x, y: center.y, zoom: 1, angle: 0 });
+      renderCamera();
+    }
+
+    function moveCamera(from, to, zoomFactor = 1, rotation = 0) {
+      const zoom = Math.max(minZoom, Math.min(maxZoom, camera.zoom * zoomFactor));
+      const scale = zoom / camera.zoom;
+      const angle = rotation * toRadians;
+      const offsetX = (camera.x - from.x) * scale;
+      const offsetY = (camera.y - from.y) * scale;
+
+      camera.x = to.x + offsetX * Math.cos(angle) - offsetY * Math.sin(angle);
+      camera.y = to.y + offsetX * Math.sin(angle) + offsetY * Math.cos(angle);
+      camera.zoom = zoom;
+      camera.angle = (camera.angle + rotation) % 360;
+      renderCamera();
+    }
+
+    function mapPoint(event) {
+      return new DOMPoint(event.clientX, event.clientY).matrixTransform(map.getScreenCTM().inverse());
+    }
+
+    function readGesture() {
+      const [first, second] = pointers.values();
+      const dx = second.point.x - first.point.x;
+      const dy = second.point.y - first.point.y;
+
+      return {
+        center: { x: (first.point.x + second.point.x) / 2, y: (first.point.y + second.point.y) / 2 },
+        distance: Math.max(Math.hypot(dx, dy), 1),
+        angle: Math.atan2(dy, dx),
+      };
+    }
+
+    function showBuilding(building) {
+      selectedBuilding?.classList.remove('selected');
+      selectedBuilding = building;
+      place.hidden = !building;
+      if (building) {
+        building.classList.add('selected');
+        place.querySelector('output').textContent = building.getAttribute('aria-label');
+      }
+    }
+
+    function closeBuilding() {
+      const previousBuilding = selectedBuilding;
+      showBuilding(null);
+      previousBuilding?.focus();
+    }
+
+    map.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || pointers.size === 2) return;
+      const point = mapPoint(event);
+      if (!pointers.size) {
+        dragged = false;
+        dragStart = { x: event.clientX, y: event.clientY };
+      }
+      pointers.set(event.pointerId, { point, building: event.target.closest('.buildings [role=button]') });
+      map.setPointerCapture(event.pointerId);
+      if (pointers.size === 2) dragged = true;
+    });
+
+    map.addEventListener('pointermove', (event) => {
+      const active = pointers.get(event.pointerId);
+      if (!active) return;
+      const next = mapPoint(event);
+
+      if (pointers.size === 2) {
+        const before = readGesture();
+        active.point = next;
+        const after = readGesture();
+        moveCamera(before.center, after.center, after.distance / before.distance, (after.angle - before.angle) / toRadians);
+        return;
+      }
+
+      if (!dragged && Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y) < 5) return;
+      dragged = true;
+      const previous = active.point;
+      active.point = next;
+      if (event.shiftKey && event.pointerType === 'mouse') {
+        moveCamera(center, center, 1, (next.x - previous.x) * 0.3);
+      } else {
+        moveCamera(previous, next);
+      }
+    });
+
+    map.addEventListener('pointerup', (event) => {
+      const pointer = pointers.get(event.pointerId);
+      if (!pointer) return;
+      if (!dragged) showBuilding(pointer.building);
+      pointers.delete(event.pointerId);
+    });
+
+    for (const type of ['pointercancel', 'lostpointercapture']) {
+      map.addEventListener(type, (event) => pointers.delete(event.pointerId));
+    }
+
+    map.addEventListener('keydown', (event) => {
+      const building = event.target.closest('.buildings [role=button]');
+      if (building && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        showBuilding(building);
+        return;
+      }
+      if (event.key === 'Escape') {
+        closeBuilding();
+        return;
+      }
+
+      const step = 42;
+      switch (event.key) {
+        case '+':
+        case '=': moveCamera(center, center, 1.25); break;
+        case '-': moveCamera(center, center, 1 / 1.25); break;
+        case '[': moveCamera(center, center, 1, -15); break;
+        case ']': moveCamera(center, center, 1, 15); break;
+        case 'Home': resetCamera(); break;
+        case 'ArrowLeft': moveCamera(center, { x: center.x + step, y: center.y }); break;
+        case 'ArrowRight': moveCamera(center, { x: center.x - step, y: center.y }); break;
+        case 'ArrowUp': moveCamera(center, { x: center.x, y: center.y + step }); break;
+        case 'ArrowDown': moveCamera(center, { x: center.x, y: center.y - step }); break;
+        default: return;
+      }
+      event.preventDefault();
+    });
+
+    document.querySelector('#map-reset').addEventListener('click', resetCamera);
+    zoomIn.addEventListener('click', () => moveCamera(center, center, 1.25));
+    zoomOut.addEventListener('click', () => moveCamera(center, center, 1 / 1.25));
+    place.querySelector('button').addEventListener('click', closeBuilding);
+    renderCamera();
+  </script>
+</body>
+</html>
