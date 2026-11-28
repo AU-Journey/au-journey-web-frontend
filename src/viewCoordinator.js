@@ -88,23 +88,23 @@ export function createViewCoordinator({ stage, tramFeed, importSchoolMap } = {})
     const connected = tramFeed.isConnectionHealthy();
     const hasSamples = latestSamples.size > 0;
 
-    let text;
+    let text = '';
     if (feedUnavailable && !hasSamples) {
       text = 'Tram data unavailable';
     } else if (!connected) {
-      text = hasSamples ? 'Offline · last known positions' : 'Connecting to tram data';
+      if (hasSamples) text = 'Showing last known tram positions';
     } else if (!hasSamples) {
       text = 'Waiting for tram data';
     } else {
       const now = Date.now();
       const ages = [...latestSamples.values()].map((sample) => now - Date.parse(sample.current.timestamp));
       const freshCount = ages.filter((age) => age <= staleSampleAfterMs).length;
-      if (freshCount === trackedTramIds.length) text = 'Live tram positions';
-      else if (freshCount) text = ages.length > freshCount ? '1 tram live · 1 last known' : '1 tram live';
-      else text = `Last update ${Math.round(Math.min(...ages) / 1000)}s ago`;
+      if (!freshCount) text = `Last update ${Math.round(Math.min(...ages) / 1000)}s ago`;
+      else if (freshCount < ages.length) text = 'One tram position is out of date';
     }
 
-    feedStatusOutput.textContent = text;
+    if (feedStatusOutput.textContent !== text) feedStatusOutput.textContent = text;
+    feedStatusOutput.hidden = !text;
   }
 
   // The panes keep a shared layout grid; role classes decide geometry and

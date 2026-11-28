@@ -10,8 +10,6 @@
 
 .map-frame button { font: inherit; }
 
-.map-credit { color: inherit; font-size: 12px; }
-
 .map-art {
   display: block;
   height: 100%;
@@ -97,7 +95,7 @@
   gap: 6px;
 }
 
-.map-tools button, .place button {
+.map-tools button {
   display: grid;
   place-items: center;
   box-sizing: border-box;
@@ -114,7 +112,7 @@
   height: 42px;
 }
 
-.map-tools button:hover, .place button:hover { background: #f2f6ef; }
+.map-tools button:hover, .map-frame .place:hover { background: #f2f6ef; }
 .map-tools button:disabled { color: #647168; cursor: default; }
 
 .map-frame button:focus-visible, .map-frame a:focus-visible {
@@ -132,26 +130,23 @@
 /* Anchored building label. Positioning happens through a transform set from
    the projected footprint bounds, so no transition is used and reduced motion
    sees the same states. */
-.place {
+.map-frame .place {
   position: absolute;
   top: 0;
   left: 0;
   max-width: calc(100% - 16px);
   box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 5px 5px 12px;
-  font-size: 13px;
-  font-weight: 650;
+  padding: 8px 12px;
+  color: inherit;
+  font: 650 13px/1.4 system-ui, sans-serif;
   border: 1px solid #cdd8ce;
   border-radius: 10px;
   background: #fffefa;
+  cursor: pointer;
   will-change: transform;
 }
 
-.place[hidden] { display: none; }
-.place button { width: 30px; height: 30px; flex-shrink: 0; }
+.map-frame .place[hidden] { display: none; }
 
 /* Noninteractive tile mode: label and input controls hidden, selection state
    and markers retained. */

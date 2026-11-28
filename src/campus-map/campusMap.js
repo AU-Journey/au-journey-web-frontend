@@ -13,14 +13,6 @@ const labelGap = 8;
 const interactiveDescription =
   'Drag to pan. Shift-drag to rotate, or turn with two fingers. Arrow keys pan, brackets rotate, plus and minus zoom, and Home resets the view.';
 
-export function collapseStartupMapCredit() {
-  const credit = document.querySelector('.map-credit');
-  if (!credit) return;
-
-  // The startup credit must remain readable for five seconds before collapse.
-  window.setTimeout(() => { credit.textContent = 'Map credits'; }, 5000);
-}
-
 // Local meter approximation for WGS84 coordinates at the campus latitude.
 // The basemap uses this same origin, scale, and bearing.
 export function projectPosition(latitude, longitude) {
@@ -44,14 +36,7 @@ const tramMarkerIds = {
 };
 
 const paneChrome = `
-  <div class="place" hidden>
-    <output aria-live="polite"></output>
-    <button type="button" aria-label="Close building information">
-      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-        <path d="m4 4 8 8m0-8-8 8"/>
-      </svg>
-    </button>
-  </div>
+  <button type="button" class="place" hidden><output aria-live="polite"></output></button>
 
   <div class="map-tools" role="group" aria-label="Map controls">
     <button type="button" id="map-reset" aria-label="Reset map view" title="Reset map view. Shift-drag or turn with two fingers to rotate.">
@@ -90,7 +75,6 @@ export function createCampusMap(frame, options = {}) {
   const world = map.querySelector('#map-world');
   const place = frame.querySelector('.place');
   const placeOutput = place.querySelector('output');
-  const placeClose = place.querySelector('button');
   const tools = frame.querySelector('.map-tools');
   const compass = tools.querySelector('.north-needle');
   const resetButton = tools.querySelector('#map-reset');
@@ -216,7 +200,9 @@ export function createCampusMap(frame, options = {}) {
     place.hidden = !building || !interactive;
     if (building) {
       building.classList.add('selected');
-      placeOutput.textContent = building.getAttribute('aria-label');
+      const buildingName = building.getAttribute('aria-label');
+      placeOutput.textContent = buildingName;
+      place.setAttribute('aria-label', `Dismiss ${buildingName} label`);
       updateLabelAnchor();
     }
   }
@@ -306,8 +292,7 @@ export function createCampusMap(frame, options = {}) {
     if (!interactive) return;
     const pointer = pointers.get(event.pointerId);
     if (!pointer) return;
-    // A tap on a footprint toggles or replaces the label. Blank taps keep it.
-    if (!dragged && pointer.building) toggleBuilding(pointer.building);
+    if (!dragged) toggleBuilding(pointer.building);
     pointers.delete(event.pointerId);
     endGestureIfIdle();
   }
@@ -404,7 +389,10 @@ export function createCampusMap(frame, options = {}) {
   resetButton.addEventListener('click', resetCamera);
   zoomIn.addEventListener('click', () => moveCamera(center, center, 1.25));
   zoomOut.addEventListener('click', () => moveCamera(center, center, 1 / 1.25));
-  placeClose.addEventListener('click', closeBuilding);
+  place.addEventListener('click', closeBuilding);
+  place.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeBuilding();
+  });
 
   function dispose() {
     if (disposed) return;
