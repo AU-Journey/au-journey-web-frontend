@@ -10,6 +10,8 @@
 
 .map-frame button { font: inherit; }
 
+.map-credit { color: inherit; font-size: 12px; }
+
 .map-art {
   display: block;
   height: 100%;
@@ -150,19 +152,6 @@
 
 .place[hidden] { display: none; }
 .place button { width: 30px; height: 30px; flex-shrink: 0; }
-
-.attribution {
-  position: absolute;
-  left: 8px;
-  bottom: 8px;
-  padding: 3px 5px;
-  border-radius: 4px;
-  background: #fffefa;
-  color: #43584b;
-  font-size: 10px;
-}
-
-.attribution a { color: inherit; }
 
 /* Noninteractive tile mode: label and input controls hidden, selection state
    and markers retained. */

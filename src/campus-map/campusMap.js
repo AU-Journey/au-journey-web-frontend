@@ -13,6 +13,14 @@ const labelGap = 8;
 const interactiveDescription =
   'Drag to pan. Shift-drag to rotate, or turn with two fingers. Arrow keys pan, brackets rotate, plus and minus zoom, and Home resets the view.';
 
+export function collapseStartupMapCredit() {
+  const credit = document.querySelector('.map-credit');
+  if (!credit) return;
+
+  // The startup credit must remain readable for five seconds before collapse.
+  window.setTimeout(() => { credit.textContent = 'Map credits'; }, 5000);
+}
+
 // Local meter approximation for WGS84 coordinates at the campus latitude.
 // The basemap uses this same origin, scale, and bearing.
 export function projectPosition(latitude, longitude) {
@@ -66,8 +74,6 @@ const paneChrome = `
       </svg>
     </button>
   </div>
-
-  <div class="attribution"><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div>
 `;
 
 // The Vite HTML transform supplies the drawing before JavaScript loads.
@@ -86,7 +92,6 @@ export function createCampusMap(frame, options = {}) {
   const placeOutput = place.querySelector('output');
   const placeClose = place.querySelector('button');
   const tools = frame.querySelector('.map-tools');
-  const attribution = frame.querySelector('.attribution');
   const compass = tools.querySelector('.north-needle');
   const resetButton = tools.querySelector('#map-reset');
   const zoomIn = tools.querySelector('#zoom-in');
@@ -409,7 +414,6 @@ export function createCampusMap(frame, options = {}) {
     map.remove();
     place.remove();
     tools.remove();
-    attribution.remove();
   }
 
   applyInteractivity();
