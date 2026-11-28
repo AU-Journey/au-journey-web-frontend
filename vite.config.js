@@ -65,6 +65,10 @@ export default defineConfig(({ mode }) => {
           manualChunks(id) {
             if (id.includes('node_modules/three/examples')) return 'three-examples';
             if (id.includes('node_modules/three')) return 'three-core';
+            // GSAP is only reachable through the dynamically imported 3D
+            // view; keeping it out of 'vendor' keeps the shared vendor chunk,
+            // which the eager entry needs for socket.io, free of it.
+            if (id.includes('node_modules/gsap')) return 'gsap';
             if (id.includes('node_modules')) return 'vendor';
           },
           entryFileNames: 'assets/js/[name]-[hash].js',
